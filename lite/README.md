@@ -41,16 +41,17 @@ The local SoR deployment uses its own YouTube OAuth code-exchange helper. It doe
 1. Install Node.js 18 or later. No npm packages are required by the local server.
 2. In Google Cloud Console, create a project and enable **YouTube Data API v3**.
 3. Configure the OAuth consent screen as **External** and, while testing, add your own Google account as a test user.
-4. Create an OAuth client ID of type **Web application**. Add this exact authorized redirect URI:
+4. Open **Google Auth Platform → Data Access → Add or remove scopes** and add only `https://www.googleapis.com/auth/youtube.readonly`. If it is not listed, enter the full scope URL manually. Do not add `youtube.channel-memberships.creator`; the current SoR integration does not use it.
+5. Create an OAuth client ID of type **Web application**. Add this exact authorized redirect URI:
 
    `http://127.0.0.1:8080/api/youtube/callback`
 
-5. Download the OAuth client JSON. Place it outside the repository at:
+6. Download the OAuth client JSON. Place it outside the repository at:
 
    `~/.config/sor-stream-control/google-oauth-client.json`
 
    Restrict the directory and file to your Linux user (`chmod 700 ~/.config/sor-stream-control` and `chmod 600 ~/.config/sor-stream-control/google-oauth-client.json`).
-6. Stop any other server using port 8080, then run `node scripts/sor-local-server.cjs` from the repository root. Open `http://127.0.0.1:8080/lite/index.html?view=dock`.
+7. Stop any other server using port 8080, then run `node scripts/sor-local-server.cjs` from the repository root. Open `http://127.0.0.1:8080/lite/index.html?view=dock`.
 
 The helper binds to loopback only, serves the Lite files, handles the Google callback, exchanges authorization codes, and refreshes access tokens. The refresh token and client secret remain in `~/.config/sor-stream-control/`; only short-lived access tokens are exposed to the local page. The OAuth redirect URI in Google Cloud must match exactly.
 
