@@ -1689,23 +1689,27 @@ export class YoutubePlugin extends BasePlugin {
     return Object.keys(meta).length ? meta : null;
   }
 
-  hasMembershipScope(token = this.token) {
+  hasYouTubeReadOnlyScope(token = this.token) {
     const scopeValue = token?.scope;
     if (!scopeValue) {
       return false;
     }
+    const requiredScope = 'https://www.googleapis.com/auth/youtube.readonly';
     if (Array.isArray(scopeValue)) {
-      return scopeValue.includes('https://www.googleapis.com/auth/youtube.channel-memberships.creator');
+      return scopeValue.includes(requiredScope);
     }
     if (typeof scopeValue === 'string') {
-      return scopeValue.split(/\s+/).includes('https://www.googleapis.com/auth/youtube.channel-memberships.creator');
+      return scopeValue.split(/\s+/).includes(requiredScope);
     }
     return false;
   }
 
   refreshSubscriberCapability(token = this.token, options = {}) {
     const { force = false } = options;
-    if (force || this.hasMembershipScope(token)) {
+    // subscriptions.list?myRecentSubscribers uses youtube.readonly. The
+    // channel-memberships.creator scope is for members.list, which Lite does
+    // not call.
+    if (force || this.hasYouTubeReadOnlyScope(token)) {
       this.subscriberFeatureUnavailable = false;
       this.subscriberErrorNotified = false;
     }
