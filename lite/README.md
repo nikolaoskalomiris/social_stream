@@ -57,7 +57,7 @@ The helper binds to loopback only, serves the Lite files, handles the Google cal
 
 The local YouTube integration requests only `youtube.readonly`. This is sufficient for the read-only broadcast discovery, video details, live-chat, and recent-subscriber endpoints used by SoR; it does not call `members.list`, so it does not request the separate `youtube.channel-memberships.creator` scope. YouTube Data API usage is quota-based, not billed per request; the documented default is 10,000 quota units per day for most endpoints. An OAuth consent screen left in External **Testing** mode issues refresh tokens that expire after seven days for these YouTube scopes, so testing mode requires periodic reauthorization. Production publishing may trigger Google's verification requirements for sensitive scopes.
 
-Twitch continues to use its existing provider OAuth flow. Its redirect URI and authorized callback settings are separate from YouTube's. For a self-hosted Twitch OAuth application, its callback must also be registered with Twitch.
+Twitch OAuth is separate from YouTube. For this local SoR deployment, register your own regular Twitch Developer Application (not a Twitch Extension), add the exact OAuth Redirect URL shown in **Twitch → Options** (normally `http://127.0.0.1:8080/lite/index.html`), then paste that application's **Client ID** into **Twitch → Options → Twitch Client ID**. The local integration uses Twitch's implicit grant, so it needs the Client ID but does not use a client secret; do not generate or paste a secret into SoR. Each application must use its own registered Client ID and redirect URI.
 
 ## SoR broadcast discovery and quota notes
 
