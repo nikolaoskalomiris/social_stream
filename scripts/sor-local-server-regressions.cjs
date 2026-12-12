@@ -73,6 +73,30 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(startData.configured, false);
     assert.match(startData.error, /google-oauth-client\.json/i);
 
+    const configDirectory = path.join(home, '.config', 'sor-stream-control');
+    fs.mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(configDirectory, 'google-oauth-client.json'), JSON.stringify({
+      web: { client_id: 'sor-fixture.apps.googleusercontent.com', client_secret: 'fixture-secret' }
+    }), { mode: 0o600 });
+
+    const configuredStartResponse = await fetch(`${origin}/api/youtube/start`);
+    assert.equal(configuredStartResponse.status, 200);
+    const configuredStart = await configuredStartResponse.json();
+    const authorizationUrl = new URL(configuredStart.authorizationUrl);
+    assert.equal(authorizationUrl.origin, 'https://accounts.google.com');
+    assert.equal(authorizationUrl.searchParams.get('redirect_uri'), `${origin}/api/youtube/callback`);
+    assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');
+    assert.equal(authorizationUrl.searchParams.get('prompt'), 'consent');
+    assert.equal(authorizationUrl.searchParams.get('code_challenge_method'), 'S256');
+    assert.ok(authorizationUrl.searchParams.get('state'));
+    assert.ok(authorizationUrl.searchParams.get('code_challenge'));
+
+    const configuredSessionResponse = await fetch(`${origin}/api/youtube/session`);
+    assert.equal(configuredSessionResponse.status, 200);
+    const configuredSession = await configuredSessionResponse.json();
+    assert.equal(configuredSession.configured, true);
+    assert.equal(configuredSession.authenticated, false);
+
     const signOutResponse = await fetch(\`\${origin}/api/youtube/signout\`, { method: 'POST' });
     assert.equal(signOutResponse.status, 200);
     assert.equal((await signOutResponse.json()).signedOut, true);
