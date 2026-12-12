@@ -40,7 +40,7 @@ The local SoR deployment uses its own YouTube OAuth code-exchange helper. It doe
 
 1. Install Node.js 18 or later. No npm packages are required by the local server.
 2. In Google Cloud Console, create a project and enable **YouTube Data API v3**.
-3. Configure the OAuth consent screen as **External** and, while testing, add your own Google account as a test user.
+3. Configure the Google Auth Platform audience. For this single-user local setup, choose **Personal mode** when the project is being created for the Google account that owns the YouTube channel. Personal mode is a one-time choice and only that creator account can authorize. If you already have an **External** project or need multiple Google accounts, keep External and add your YouTube-owning account as a test user.
 4. Open **Google Auth Platform → Data Access → Add or remove scopes** and add only `https://www.googleapis.com/auth/youtube.readonly`. If it is not listed, enter the full scope URL manually. Do not add `youtube.channel-memberships.creator`; the current SoR integration does not use it.
 5. Create an OAuth client ID of type **Web application**. Add this exact authorized redirect URI:
 
