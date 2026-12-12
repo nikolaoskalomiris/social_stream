@@ -17,6 +17,24 @@ const SUBSCRIBER_CACHE_KEY = 'youtube.subscriberCache';
 const SUBSCRIBER_CACHE_LIMIT = 200;
 const SUBSCRIBER_POLL_INTERVAL = 120000;
 
+const BROADCAST_DISCOVERY_INTERVAL_KEY = 'youtube.broadcastDiscoveryIntervalMs';
+const DEFAULT_BROADCAST_DISCOVERY_INTERVAL_MS = 5000;
+const BROADCAST_DISCOVERY_INTERVAL_OPTIONS = [2000, 3000, 5000, 10000, 30000, 60000, 0];
+
+function normalizeBroadcastDiscoveryInterval(value) {
+  if (value === null || value === undefined || value === '') {
+    return DEFAULT_BROADCAST_DISCOVERY_INTERVAL_MS;
+  }
+  const parsed = Number(value);
+  return BROADCAST_DISCOVERY_INTERVAL_OPTIONS.includes(parsed)
+    ? parsed
+    : DEFAULT_BROADCAST_DISCOVERY_INTERVAL_MS;
+}
+
+function formatBroadcastDiscoveryInterval(value) {
+  return value > 0 ? `${Math.round(value / 1000)} seconds` : 'Never';
+}
+
 const AUTH_BASE_URL = 'https://sso.socialstream.ninja/youtube';
 // Legacy auth is the old Cloudflare Worker/domain using the same client ID and behavior; keep only as a temporary migration fallback.
 const LEGACY_AUTH_BASE_URL = 'https://ytauth.socialstream.ninja';
@@ -98,6 +116,15 @@ export class YoutubePlugin extends BasePlugin {
     this.pollGeneration = 0;
     this.nextPageToken = null;
     this.pollInterval = 5000;
+
+    // Broadcast discovery is separate from live-chat message polling.
+    this.broadcastDiscoveryIntervalMs = normalizeBroadcastDiscoveryInterval(
+      storage.get(BROADCAST_DISCOVERY_INTERVAL_KEY, DEFAULT_BROADCAST_DISCOVERY_INTERVAL_MS)
+    );
+    this.broadcastDiscoveryTimer = null;
+    this.broadcastDiscoveryInFlight = false;
+    this.broadcastWaitingLogged = false;
+    this.broadcastDiscoveryInput = null;
 
     const storedChatId = storage.get(CHAT_ID_KEY, '');
     const storedChatIdSource = storage.get(CHAT_ID_SOURCE_KEY, null);
@@ -218,6 +245,48 @@ export class YoutubePlugin extends BasePlugin {
 
     this.chatIdInput = chatInput;
 
+    const discoveryField = document.createElement('div');
+    discoveryField.className = 'field';
+
+    const discoveryLabel = document.createElement('label');
+    discoveryLabel.className = 'field__label';
+    discoveryLabel.htmlFor = 'youtube-broadcast-discovery-interval';
+    discoveryLabel.textContent = 'Automatic live-broadcast detection';
+
+    const discoverySelect = document.createElement('select');
+    discoverySelect.id = 'youtube-broadcast-discovery-interval';
+
+    const discoveryOptions = [
+      { value: 2000, label: 'Every 2 seconds' },
+      { value: 3000, label: 'Every 3 seconds' },
+      { value: 5000, label: 'Every 5 seconds (recommended)' },
+      { value: 10000, label: 'Every 10 seconds' },
+      { value: 30000, label: 'Every 30 seconds' },
+      { value: 60000, label: 'Every 60 seconds' },
+      { value: 0, label: 'Never (manual Connect)' }
+    ];
+
+    discoveryOptions.forEach(({ value, label }) => {
+      const option = document.createElement('option');
+      option.value = String(value);
+      option.textContent = label;
+      discoverySelect.append(option);
+    });
+
+    discoverySelect.value = String(this.broadcastDiscoveryIntervalMs);
+    discoverySelect.addEventListener('change', () => {
+      this.setBroadcastDiscoveryInterval(discoverySelect.value);
+    });
+
+    const discoveryHelp = document.createElement('small');
+    discoveryHelp.className = 'field__help';
+    discoveryHelp.textContent =
+      'Checks for your own live broadcast until a live-chat ID is available. Faster checks use YouTube API quota. This does not change chat-message polling.';
+
+    discoveryField.append(discoveryLabel, discoverySelect, discoveryHelp);
+    container.append(discoveryField);
+    this.broadcastDiscoveryInput = discoverySelect;
+
     const streamingGroup = document.createElement('div');
     streamingGroup.className = 'field field--checkbox-group';
 
@@ -292,6 +361,12 @@ export class YoutubePlugin extends BasePlugin {
 
       if (!labelText && this.state === 'connected' && this.liveChatId) {
         labelText = 'Connected to YouTube live chat';
+      }
+
+      if (!labelText && this.state === 'waiting') {
+        labelText = this.broadcastDiscoveryIntervalMs > 0
+          ? `Waiting for broadcast · checking every ${formatBroadcastDiscoveryInterval(this.broadcastDiscoveryIntervalMs)}`
+          : 'Waiting for broadcast · automatic checks disabled';
       }
 
       if (labelText) {
@@ -548,6 +623,8 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   disable() {
+    this.stopBroadcastDiscovery();
+    this.broadcastWaitingLogged = false;
     this.stopListening();
     this.nextPageToken = null;
     this.setActiveBroadcast(null);
@@ -702,6 +779,8 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   signOut() {
+    this.stopBroadcastDiscovery();
+    this.broadcastWaitingLogged = false;
     storage.remove(TOKEN_KEY);
     storage.remove(CHANNEL_KEY);
     this.token = null;
@@ -721,10 +800,85 @@ export class YoutubePlugin extends BasePlugin {
     this.refreshStatus();
   }
 
+  setBroadcastDiscoveryInterval(value) {
+    const nextValue = normalizeBroadcastDiscoveryInterval(value);
+    this.broadcastDiscoveryIntervalMs = nextValue;
+    storage.set(BROADCAST_DISCOVERY_INTERVAL_KEY, nextValue);
+
+    if (this.broadcastDiscoveryInput) {
+      this.broadcastDiscoveryInput.value = String(nextValue);
+    }
+
+    this.stopBroadcastDiscovery();
+    if (this.state === 'waiting' && nextValue > 0) {
+      this.scheduleBroadcastDiscovery();
+    }
+
+    this.refreshStatus();
+    this.log(nextValue > 0
+      ? `Automatic broadcast detection set to every ${formatBroadcastDiscoveryInterval(nextValue)}.`
+      : 'Automatic broadcast detection disabled. Use Connect to check manually.');
+  }
+
+  stopBroadcastDiscovery() {
+    if (this.broadcastDiscoveryTimer !== null) {
+      window.clearTimeout(this.broadcastDiscoveryTimer);
+      this.broadcastDiscoveryTimer = null;
+    }
+  }
+
+  scheduleBroadcastDiscovery() {
+    if (
+      this.broadcastDiscoveryIntervalMs <= 0 ||
+      this.state !== 'waiting' ||
+      !this.isTokenValid() ||
+      !this.messenger.getSessionId()
+    ) {
+      this.stopBroadcastDiscovery();
+      return;
+    }
+
+    this.stopBroadcastDiscovery();
+    this.broadcastDiscoveryTimer = window.setTimeout(() => {
+      this.broadcastDiscoveryTimer = null;
+      if (
+        this.state !== 'waiting' ||
+        !this.isTokenValid() ||
+        !this.messenger.getSessionId()
+      ) {
+        return;
+      }
+
+      this.setState('connecting');
+      void this.setupLiveChat();
+    }, this.broadcastDiscoveryIntervalMs);
+  }
+
+  waitForBroadcast() {
+    this.setState('waiting', { message: 'Waiting for an active YouTube broadcast.' });
+
+    if (!this.broadcastWaitingLogged) {
+      const intervalMessage = this.broadcastDiscoveryIntervalMs > 0
+        ? `Automatic discovery will retry every ${formatBroadcastDiscoveryInterval(this.broadcastDiscoveryIntervalMs)}.`
+        : 'Automatic discovery is disabled; press Connect to check again.';
+      this.log(`No active YouTube live chat is available yet. ${intervalMessage}`);
+      this.broadcastWaitingLogged = true;
+    }
+
+    this.scheduleBroadcastDiscovery();
+    this.refreshStatus();
+  }
+
   async setupLiveChat(unavailableChatId = '') {
     if (!this.messenger.getSessionId()) {
       throw new Error('Start a session before connecting YouTube.');
     }
+    if (this.broadcastDiscoveryInFlight) {
+      return;
+    }
+
+    this.broadcastDiscoveryInFlight = true;
+    this.stopBroadcastDiscovery();
     try {
       const resolvedChat = await this.resolveLiveChatId();
       const chatId = typeof resolvedChat === 'object' && resolvedChat !== null ? resolvedChat.id : resolvedChat;
@@ -735,8 +889,11 @@ export class YoutubePlugin extends BasePlugin {
         ? Boolean(resolvedChat.legacy)
         : false;
       if (!chatId || chatId === unavailableChatId) {
-        throw new Error('No active live chat found. Start a broadcast or provide a Live Chat ID.');
+        this.waitForBroadcast();
+        return;
       }
+      this.stopBroadcastDiscovery();
+      this.broadcastWaitingLogged = false;
       this.rememberLiveChatId(chatId, { source: chatSource, legacy: chatLegacy, silent: true });
       this.setState('connected');
       this.log('Connected to YouTube live chat.', { liveChatId: this.liveChatId });
@@ -746,6 +903,8 @@ export class YoutubePlugin extends BasePlugin {
       this.startSubscriberWatcher();
     } catch (err) {
       this.reportError(err);
+    } finally {
+      this.broadcastDiscoveryInFlight = false;
     }
   }
 
@@ -881,7 +1040,15 @@ export class YoutubePlugin extends BasePlugin {
       Accept: 'application/json'
     };
 
-    const broadcastRes = await fetch('https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,contentDetails,status&mine=true', { headers });
+    const broadcastParams = new URLSearchParams({
+      part: 'snippet,contentDetails,status',
+      mine: 'true',
+      maxResults: '50'
+    });
+    const broadcastRes = await fetch(
+      `https://www.googleapis.com/youtube/v3/liveBroadcasts?${broadcastParams.toString()}`,
+      { headers }
+    );
     if (!broadcastRes.ok) {
       const errBody = await broadcastRes.json().catch(() => ({}));
       throw this.createApiError(errBody, broadcastRes.status, 'liveBroadcasts');
@@ -919,18 +1086,6 @@ export class YoutubePlugin extends BasePlugin {
         this.channelInfo = {
           id: upcomingItems[0]?.snippet?.channelId,
           title: upcomingItems[0]?.snippet?.channelTitle
-        };
-        storage.set(CHANNEL_KEY, this.channelInfo);
-      }
-    }
-
-    const upcomingRes = await fetch('https://www.googleapis.com/youtube/v3/liveBroadcasts?part=snippet,status&mine=true', { headers });
-    if (upcomingRes.ok) {
-      const upcomingData = await upcomingRes.json();
-      if (upcomingData.items && upcomingData.items.length) {
-        this.channelInfo = {
-          id: upcomingData.items[0]?.snippet?.channelId,
-          title: upcomingData.items[0]?.snippet?.channelTitle
         };
         storage.set(CHANNEL_KEY, this.channelInfo);
       }

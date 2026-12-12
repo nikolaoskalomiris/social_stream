@@ -12,6 +12,19 @@ import { FacebookPlugin } from './plugins/facebookPlugin.js';
 import { FACEBOOK_ENABLED } from './features.js';
 
 const overlayToggleDefs = [
+  {
+    key: 'sorTheme',
+    id: 'session-opt-sor-theme',
+    params: [
+      'nooutline',
+      'chroma=202124',
+      'googlefont=Inter',
+      'fontcolor=E8EDF4',
+      'namecolor=C7D5E5',
+      'fontweight=500',
+      'nameweight=700'
+    ]
+  },
   { key: 'transparent', id: 'session-opt-transparent', params: ['transparent'] },
   { key: 'noavatar', id: 'session-opt-noavatar', params: ['noavatar'] },
   { key: 'reverse', id: 'session-opt-reverse', params: ['reverse'] }
@@ -86,7 +99,7 @@ const debugPreferenceKey = 'debug.enabled';
 const activityLimit = 80;
 
 const overlayToggleDefaults = overlayToggleDefs.reduce((acc, def) => {
-  acc[def.key] = false;
+  acc[def.key] = def.key === 'sorTheme';
   return acc;
 }, {});
 
@@ -629,6 +642,10 @@ function sessionUrl(sessionId, toggleState = overlayToggleState) {
         });
       }
     });
+  }
+  if (toggleState?.transparent) {
+    // A transparent overlay takes precedence over the SoR solid background.
+    url.searchParams.delete('chroma');
   }
   return url.toString();
 }

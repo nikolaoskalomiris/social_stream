@@ -11,6 +11,7 @@ function nextIncrementalId() {
 const STATE_LABEL = {
   idle: 'Idle',
   connecting: 'Connecting...',
+  waiting: 'Waiting for broadcast',
   connected: 'Connected',
   error: 'Error',
   disabled: 'Disabled'

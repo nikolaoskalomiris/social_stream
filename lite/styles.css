@@ -1,13 +1,13 @@
 :root {
-  color-scheme: dark light;
-  --surface: #11141a;
-  --surface-alt: #181d26;
-  --text-primary: #f5f6f9;
-  --text-secondary: #a7afc6;
-  --accent: #4cc9f0;
-  --accent-muted: rgba(76, 201, 240, 0.12);
-  --danger: #ff6b6b;
-  --shadow: 0 16px 32px rgba(0, 0, 0, 0.25);
+  color-scheme: dark;
+  --surface: #202124;
+  --surface-alt: #2A2B2F;
+  --text-primary: #F1F3F4;
+  --text-secondary: #BDC1C6;
+  --accent: #AEB7C2;
+  --accent-muted: rgba(174, 183, 194, 0.12);
+  --danger: #FF6B6B;
+  --shadow: 0 14px 28px rgba(0, 0, 0, 0.22);
   font-size: 16px;
 }
 
@@ -18,9 +18,7 @@
 body {
   margin: 0;
   min-height: 100vh;
-  background: radial-gradient(circle at 20% 20%, rgba(76, 201, 240, 0.08), transparent 45%),
-              radial-gradient(circle at 80% 10%, rgba(142, 68, 173, 0.12), transparent 40%),
-              linear-gradient(180deg, #0b0d12 0%, #07080c 100%);
+  background: linear-gradient(180deg, #202124 0%, #191A1C 100%);
   color: var(--text-primary);
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
   line-height: 1.5;
@@ -62,13 +60,13 @@ main.layout {
 }
 
 .mobile-nav__btn.is-active {
-  background: rgba(76, 201, 240, 0.16);
+  background: rgba(174, 183, 194, 0.16);
   color: var(--accent);
 }
 
 .mobile-nav__btn:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px rgba(76, 201, 240, 0.18);
+  box-shadow: 0 0 0 3px rgba(174, 183, 194, 0.18);
 }
 
 .masthead {
@@ -106,7 +104,7 @@ main.layout {
   margin-bottom: 1.25rem;
   padding: 1rem;
   background: var(--accent-muted);
-  border: 1px solid rgba(76, 201, 240, 0.2);
+  border: 1px solid rgba(174, 183, 194, 0.2);
   border-radius: 12px;
 }
 .quick-start summary { cursor: pointer; font-weight: 600; }
@@ -144,7 +142,7 @@ body.standalone-overlay:not(.overlay-setup) .activity-item { background: rgba(17
 body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 
 .card {
-  background: rgba(12, 16, 24, 0.8);
+  background: rgba(41, 42, 45, 0.92);
   border-radius: 18px;
   padding: 1.5rem;
   box-shadow: var(--shadow);
@@ -191,11 +189,11 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 }
 
 .btn:hover {
-  box-shadow: 0 10px 20px rgba(76, 201, 240, 0.25);
+  box-shadow: 0 10px 20px rgba(174, 183, 194, 0.2);
 }
 
 .btn--ghost {
-  --btn-bg: rgba(76, 201, 240, 0.12);
+  --btn-bg: rgba(174, 183, 194, 0.12);
   --btn-text: var(--accent);
 }
 
@@ -225,7 +223,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 }
 
 .icon-button:hover {
-  background: rgba(76, 201, 240, 0.18);
+  background: rgba(174, 183, 194, 0.18);
 }
 
 .icon-button[aria-expanded="true"] {
@@ -247,12 +245,18 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
   color: var(--text-secondary);
 }
 
+.field__help {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
 .field input,
 .field textarea,
 .field select {
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(6, 8, 14, 0.85);
+  background: rgba(48, 49, 52, 0.92);
   color: inherit;
   font-size: 1rem;
   padding: 0.75rem 1rem;
@@ -263,7 +267,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 .field textarea:focus,
 .field select:focus {
   outline: none;
-  border-color: rgba(76, 201, 240, 0.6);
+  border-color: rgba(174, 183, 194, 0.6);
   box-shadow: 0 0 0 3px rgba(76, 201, 240, 0.15);
 }
 
@@ -372,7 +376,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 }
 
 .status-indicator[data-state="connecting"] {
-  background: rgba(76, 201, 240, 0.6);
+  background: rgba(174, 183, 194, 0.6);
 }
 
 .status-indicator[data-state="connected"] {
@@ -549,7 +553,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 .activity-toggle:hover {
   border-color: rgba(76, 201, 240, 0.32);
   color: var(--text-primary);
-  background: rgba(76, 201, 240, 0.12);
+  background: rgba(174, 183, 194, 0.12);
 }
 
 .activity-toggle input {
@@ -619,7 +623,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 }
 
 .activity-menu__item:hover {
-  background: rgba(76, 201, 240, 0.12);
+  background: rgba(174, 183, 194, 0.12);
   color: var(--accent);
 }
 
@@ -827,7 +831,7 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
 }
 
 .activity-chip--event {
-  background: rgba(76, 201, 240, 0.18);
+  background: rgba(174, 183, 194, 0.18);
   color: var(--accent);
 }
 
@@ -1319,4 +1323,72 @@ body.activity-popout #activity .activity__log {
   .source-card__header-controls {
     flex-shrink: 0;
   }
+}
+
+
+/* SoR: compact, stable layout for narrow OBS Custom Browser Docks. */
+body.obs-dock {
+  background: #202124;
+  overflow-x: hidden;
+}
+
+body.obs-dock main.layout {
+  width: 100%;
+  max-width: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0.75rem;
+  gap: 0.85rem;
+}
+
+body.obs-dock .masthead {
+  text-align: left;
+  padding: 0.35rem 0.25rem 0.5rem;
+}
+
+body.obs-dock .masthead__title {
+  font-size: clamp(1.25rem, 3.5vw, 1.9rem);
+  line-height: 1.15;
+}
+
+body.obs-dock .masthead__product {
+  font-size: 0.76em;
+  letter-spacing: 0.035em;
+}
+
+body.obs-dock .masthead__subtitle {
+  font-size: 0.72rem;
+  letter-spacing: 0.09em;
+}
+
+body.obs-dock .card {
+  min-width: 0;
+  padding: 0.9rem;
+  border-radius: 12px;
+}
+
+body.obs-dock .card__header {
+  margin-bottom: 0.8rem;
+}
+
+body.obs-dock .sources__grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+body.obs-dock .source-card,
+body.obs-dock .source-card__body,
+body.obs-dock .field {
+  min-width: 0;
+}
+
+.masthead__brand {
+  color: #F1F3F4;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.masthead__product {
+  color: #C5CBD2;
+  font-weight: 500;
+  letter-spacing: 0.045em;
 }
