@@ -2060,11 +2060,14 @@ async function processOAuthCallback(pluginMap) {
 
   if (window.location.search) {
     const searchParams = new URLSearchParams(window.location.search.slice(1));
-    if (searchParams.has('code') && searchParams.has('state')) {
+    if (
+      searchParams.has('state') &&
+      (searchParams.has('code') || searchParams.has('error'))
+    ) {
       await handleParams(searchParams);
       const url = new URL(window.location.href);
       url.hash = '';
-      ['code', 'scope', 'state'].forEach((key) => url.searchParams.delete(key));
+      ['code', 'scope', 'state', 'error', 'error_description'].forEach((key) => url.searchParams.delete(key));
       const remainingSearch = url.searchParams.toString();
       const newUrl = remainingSearch ? `${url.pathname}?${remainingSearch}` : url.pathname;
       history.replaceState(null, '', newUrl);
