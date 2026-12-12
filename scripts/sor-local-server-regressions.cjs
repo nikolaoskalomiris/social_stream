@@ -95,6 +95,11 @@ async function waitForServer(url, child, getOutput) {
     const configuredStart = await configuredStartResponse.json();
     const authorizationUrl = new URL(configuredStart.authorizationUrl);
     assert.equal(authorizationUrl.origin, 'https://accounts.google.com');
+    assert.deepEqual(
+      authorizationUrl.searchParams.get('scope').split(/\s+/).filter(Boolean),
+      ['https://www.googleapis.com/auth/youtube.readonly'],
+      'The local dock should request only the read-only YouTube scope used by its API calls'
+    );
     assert.equal(authorizationUrl.searchParams.get('redirect_uri'), `${origin}/api/youtube/callback`);
     assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');
     assert.equal(authorizationUrl.searchParams.get('prompt'), 'consent');
@@ -117,7 +122,7 @@ async function waitForServer(url, child, getOutput) {
       assert.equal(blocked.status, 404, `Sensitive path must not be served: ${secretPath}`);
     }
 
-    console.log('SoR local server: static hosting, missing credentials, PKCE authorization URL, sign-out, and hidden-file blocking pass');
+    console.log('SoR local server: static hosting, missing credentials, least-privilege YouTube scope, PKCE authorization URL, sign-out, and hidden-file blocking pass');
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => {
