@@ -382,3 +382,8 @@ monetization-server/
 
 # Separate private repository, kept locally for development reference.
 /cloud/
+
+# SoR local OAuth credentials must never be committed.
+google-oauth-client.json
+youtube-token.json
+.env.local
