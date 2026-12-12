@@ -49,7 +49,10 @@ function loadClientConfig() {
     throw new Error(`Google OAuth client file not found: ${CLIENT_FILE}`);
   }
   const parsed = JSON.parse(fs.readFileSync(CLIENT_FILE, 'utf8'));
-  const client = parsed.web || parsed.installed || parsed;
+  if (parsed.installed && !parsed.web) {
+    throw new Error('This is a Desktop/Installed OAuth client. Create a Web application OAuth client for the local SoR callback URL.');
+  }
+  const client = parsed.web || parsed;
   if (!client.client_id || !client.client_secret) {
     throw new Error('The Google OAuth JSON must contain client_id and client_secret. Create a Web application OAuth client.');
   }
