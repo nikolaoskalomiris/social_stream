@@ -15,7 +15,7 @@ const CLIENT_ID_KEY = 'twitch.clientId';
 const CHANNEL_KEY = 'twitch.channel';
 const STATE_KEY = 'twitch.authState';
 
-const DEFAULT_CLIENT_ID = 'sjjsgy1sgzxmy346tdkghbyz4gtx0k';
+const LEGACY_SHARED_CLIENT_ID = 'sjjsgy1sgzxmy346tdkghbyz4gtx0k';
 const TWITCH_SCOPES = [
   'chat:read',
   'chat:edit',
@@ -58,6 +58,11 @@ export class TwitchPlugin extends BasePlugin {
     this.authButton = null;
 
     this.token = storage.get(TOKEN_KEY, null);
+    // The old shared client ID belongs to the hosted Social Stream app, not
+    // this local SoR origin. Require the user's own registered Twitch app.
+    if (storage.get(CLIENT_ID_KEY, '') === LEGACY_SHARED_CLIENT_ID) {
+      storage.remove(CLIENT_ID_KEY);
+    }
     this.identity = null;
     this.client = null;
     this.connectionAttempt = 0;
@@ -108,6 +113,48 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   renderSettings(container) {
+    const clientIdRow = document.createElement('label');
+    clientIdRow.className = 'field';
+
+    const clientIdLabel = document.createElement('span');
+    clientIdLabel.className = 'field__label';
+    clientIdLabel.textContent = 'Twitch Client ID (required for local OAuth)';
+
+    const clientIdInput = document.createElement('input');
+    clientIdInput.type = 'text';
+    clientIdInput.autocomplete = 'off';
+    clientIdInput.spellcheck = false;
+    clientIdInput.placeholder = 'Your Twitch Developer Application Client ID';
+    clientIdInput.value = storage.get(CLIENT_ID_KEY, '') || '';
+    clientIdInput.addEventListener('change', () => {
+      const nextClientId = clientIdInput.value.trim();
+      const previousClientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
+      if (nextClientId === previousClientId) {
+        clientIdInput.value = nextClientId;
+        return;
+      }
+
+      if (this.token) {
+        this.signOut();
+      }
+      if (nextClientId) {
+        storage.set(CLIENT_ID_KEY, nextClientId);
+      } else {
+        storage.remove(CLIENT_ID_KEY);
+      }
+      clientIdInput.value = nextClientId;
+      this.refreshStatus();
+    });
+
+    const clientIdHelp = document.createElement('small');
+    clientIdHelp.className = 'field__help';
+    clientIdHelp.textContent =
+      `Register this exact OAuth Redirect URL in your Twitch Developer Application: ${buildCanonicalRedirectUri()}. Do not include the query string or fragment.`;
+
+    clientIdRow.append(clientIdLabel, clientIdInput, clientIdHelp);
+    container.append(clientIdRow);
+    this.clientIdInput = clientIdInput;
+
     const channelRow = document.createElement('label');
     channelRow.className = 'field';
 
@@ -208,11 +255,13 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   beginAuth() {
-    const storedClientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
-    const clientId = storedClientId || DEFAULT_CLIENT_ID;
-    storage.set(CLIENT_ID_KEY, clientId);
-
+    const clientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
     const redirectUri = buildCanonicalRedirectUri();
+    if (!clientId || clientId === LEGACY_SHARED_CLIENT_ID) {
+      throw new Error(
+        `Twitch OAuth is not configured for this local SoR installation. Open Twitch → Options, enter your own Twitch Developer Application Client ID, and register this exact OAuth Redirect URL: ${redirectUri}`
+      );
+    }
     const state = `${this.id}:${randomSessionId()}`;
     storage.set(STATE_KEY, state);
 
@@ -229,7 +278,16 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   handleOAuthCallback(params) {
+    const oauthError = params.get('error');
+    if (oauthError) {
+      const description = params.get('error_description') || oauthError;
+      throw new Error(`Twitch authorization failed: ${description}`);
+    }
+
     const access = params.get('access_token');
+    if (!access) {
+      throw new Error('Twitch did not return an access token. Check the Twitch Client ID and registered OAuth Redirect URL.');
+    }
     const expires = parseInt(params.get('expires_in'), 10) || 3600;
     const state = params.get('state');
 
