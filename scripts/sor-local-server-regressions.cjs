@@ -101,8 +101,10 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(signOutResponse.status, 200);
     assert.equal((await signOutResponse.json()).signedOut, true);
 
-    const blocked = await fetch(`${origin}/.git/config`);
-    assert.equal(blocked.status, 404);
+    for (const secretPath of ['/.git/config', '/google-oauth-client.json', '/youtube-token.json', '/client_secret_fixture.json']) {
+      const blocked = await fetch(`${origin}${secretPath}`);
+      assert.equal(blocked.status, 404, `Sensitive path must not be served: ${secretPath}`);
+    }
 
     console.log('SoR local server: static hosting, missing credentials, PKCE authorization URL, sign-out, and hidden-file blocking pass');
   } finally {
