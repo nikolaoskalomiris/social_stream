@@ -1,7 +1,7 @@
 
 import { BasePlugin } from './basePlugin.js';
 import { storage } from '../utils/storage.js';
-import { randomSessionId, safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
+import { safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
 
 
 const TOKEN_KEY = 'youtube.token';
