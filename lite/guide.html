@@ -39,6 +39,7 @@
       <ol>
         <li>In <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>, create a project and enable <strong>YouTube Data API v3</strong>.</li>
         <li>Configure the OAuth consent screen as <strong>External</strong>. While testing, add the Google account that owns your YouTube channel as a test user.</li>
+        <li>Open <strong>Google Auth Platform → Data Access → Add or remove scopes</strong> and add only <code>https://www.googleapis.com/auth/youtube.readonly</code>. If it is not listed, enter the full scope URL manually. Do not add <code>youtube.channel-memberships.creator</code>; SoR does not call the API endpoint that requires it.</li>
         <li>Create an OAuth client ID with application type <strong>Web application</strong>. Add this exact authorized redirect URI: <code>http://127.0.0.1:8080/api/youtube/callback</code>.</li>
         <li>Download the OAuth client JSON. Store it outside the repository at <code>~/.config/sor-stream-control/google-oauth-client.json</code>. Create the directory with <code>mkdir -p ~/.config/sor-stream-control</code>, then restrict it with <code>chmod 700 ~/.config/sor-stream-control</code> and the JSON with <code>chmod 600 ~/.config/sor-stream-control/google-oauth-client.json</code>.</li>
         <li>Stop the Python static server (Ctrl+C). From the repository root, run <code>node scripts/sor-local-server.cjs</code>. Open <code>http://127.0.0.1:8080/lite/index.html?view=dock</code>.</li>
