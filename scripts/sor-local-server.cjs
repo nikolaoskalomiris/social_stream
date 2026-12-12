@@ -280,7 +280,14 @@ async function serveStatic(req, res, url) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch (_) { res.writeHead(400); res.end('Bad URL'); return; }
   if (pathname === '/') pathname = '/lite/index.html';
-  if (pathname.split('/').some(part => part === '.git' || part === 'node_modules' || part.startsWith('.'))) {
+  if (pathname.split('/').some(part =>
+    part === '.git' ||
+    part === 'node_modules' ||
+    part.startsWith('.') ||
+    part === 'google-oauth-client.json' ||
+    part === 'youtube-token.json' ||
+    /^client_secret.*\.json$/i.test(part)
+  )) {
     res.writeHead(404); res.end('Not found'); return;
   }
   const filePath = path.resolve(ROOT, `.${pathname}`);
