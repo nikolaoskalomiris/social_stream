@@ -5,14 +5,9 @@ import { randomSessionId, safeHtml, htmlToText, getChatPreviewText } from '../ut
 
 
 const TOKEN_KEY = 'youtube.token';
-const CLIENT_ID_KEY = 'youtube.clientId';
 const CHAT_ID_KEY = 'youtube.chatId';
 const CHAT_ID_SOURCE_KEY = 'youtube.chatIdSource';
 const CHANNEL_KEY = 'youtube.channel';
-const STATE_KEY = 'youtube.authState';
-const REDIRECT_KEY = 'youtube.redirectUri';
-
-const DEFAULT_CLIENT_ID = '689627108309-isbjas8fmbc7sucmbm7gkqjapk7btbsi.apps.googleusercontent.com';
 const SUBSCRIBER_CACHE_KEY = 'youtube.subscriberCache';
 const SUBSCRIBER_CACHE_LIMIT = 200;
 const SUBSCRIBER_POLL_INTERVAL = 120000;
@@ -35,59 +30,6 @@ function formatBroadcastDiscoveryInterval(value) {
   return value > 0 ? `${Math.round(value / 1000)} seconds` : 'Never';
 }
 
-const AUTH_BASE_URL = 'https://sso.socialstream.ninja/youtube';
-// Legacy auth is the old Cloudflare Worker/domain using the same client ID and behavior; keep only as a temporary migration fallback.
-const LEGACY_AUTH_BASE_URL = 'https://ytauth.socialstream.ninja';
-
-const YT_SCOPES = [
-  'https://www.googleapis.com/auth/youtube.readonly',
-  'https://www.googleapis.com/auth/youtube.channel-memberships.creator'
-];
-
-function shouldFallbackToLegacyYouTubeAuth(error) {
-  const status = Number(error && error.status);
-  return !status || status === 401 || status === 403 || status === 405 || status >= 500;
-}
-
-async function postHostedYouTubeAuthJson(path, payload) {
-  async function postToBase(baseUrl) {
-    const res = await fetch(`${baseUrl}${path}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const message = data?.error_description || data?.error || 'YouTube token exchange failed.';
-      const error = new Error(message);
-      error.status = res.status;
-      error.payload = data;
-      throw error;
-    }
-    return data;
-  }
-
-  try {
-    return await postToBase(AUTH_BASE_URL);
-  } catch (error) {
-    if (AUTH_BASE_URL !== LEGACY_AUTH_BASE_URL && shouldFallbackToLegacyYouTubeAuth(error)) {
-      console.warn('YouTube SSO bridge failed; falling back to legacy ytauth bridge.', error);
-      return postToBase(LEGACY_AUTH_BASE_URL);
-    }
-    throw error;
-  }
-}
-
-function buildCanonicalRedirectUri() {
-  try {
-    const url = new URL(window.location.href);
-    url.search = '';
-    url.hash = '';
-    return url.toString();
-  } catch (err) {
-    return `${window.location.origin}${window.location.pathname}`;
-  }
-}
 
 
 export class YoutubePlugin extends BasePlugin {
@@ -652,135 +594,12 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async handleOAuthCallback(params) {
-    if (params.has('code')) {
-      await this.completeAuthorizationCodeFlow(params);
-      return;
+    if (params?.has('code')) {
+      throw new Error('YouTube authorization codes must return through the SoR local server. Start sign-in again from SoR CAPTURE.');
     }
-
-    const access = params.get('access_token');
-    if (!access) {
-      throw new Error('OAuth response missing authorization code or access token for YouTube.');
-    }
-
-    const expires = parseInt(params.get('expires_in'), 10) || 3600;
-    const scope = params.get('scope') || '';
-    const state = params.get('state');
-
-    const storedState = storage.get(STATE_KEY, null);
-    if (!storedState || storedState !== state) {
-      throw new Error('OAuth state mismatch for YouTube.');
-    }
-
-    storage.remove(STATE_KEY);
-
-    const tokenData = {
-      accessToken: access,
-      scope,
-      tokenType: params.get('token_type') || 'Bearer',
-      expiresAt: Date.now() + (expires - 60) * 1000,
-      refreshToken: null
-    };
-
-    storage.set(TOKEN_KEY, tokenData);
-    this.token = tokenData;
-    this.refreshSubscriberCapability(tokenData, { force: true });
-    this.refreshStatus();
-
-    if (this.messenger.getSessionId()) {
-      this.setState('connecting');
-      this.log('Authorization successful. Connecting to live chat...');
-      this.setupLiveChat();
-    } else {
-      this.log('Authorization successful. Start a session and press Connect when ready.');
-    }
+    throw new Error('Unexpected YouTube OAuth response. Start sign-in again from SoR CAPTURE.');
   }
 
-  async completeAuthorizationCodeFlow(params) {
-    const code = params.get('code');
-    const state = params.get('state');
-
-    if (!code) {
-      throw new Error('Missing authorization code from YouTube.');
-    }
-
-    const storedState = storage.get(STATE_KEY, null);
-    if (!storedState || storedState !== state) {
-      storage.remove(STATE_KEY);
-      throw new Error('OAuth state mismatch for YouTube.');
-    }
-
-    storage.remove(STATE_KEY);
-
-    const storedRedirect = storage.get(REDIRECT_KEY, null);
-    storage.remove(REDIRECT_KEY);
-
-    const redirectUrl = storedRedirect || this.buildRedirectUriWithoutOAuthParams();
-
-    let tokenResponse;
-    try {
-      tokenResponse = await postHostedYouTubeAuthJson('/token', {
-        code,
-        redirect_uri: redirectUrl
-      });
-    } catch (err) {
-      throw new Error(err?.message || 'Failed to exchange YouTube authorization code.');
-    }
-
-    const expiresIn = parseInt(tokenResponse.expires_in, 10) || 0;
-    const refreshToken = tokenResponse.refresh_token || this.token?.refreshToken || null;
-    const scope = tokenResponse.scope || YT_SCOPES.join(' ');
-
-    if (!tokenResponse.access_token) {
-      throw new Error('YouTube token response missing access token.');
-    }
-
-    const tokenData = {
-      accessToken: tokenResponse.access_token,
-      refreshToken,
-      scope,
-      tokenType: tokenResponse.token_type || 'Bearer',
-      expiresAt: expiresIn ? Date.now() + Math.max((expiresIn - 60) * 1000, 0) : null
-    };
-
-    storage.set(TOKEN_KEY, tokenData);
-    this.token = tokenData;
-    this.refreshSubscriberCapability(tokenData, { force: true });
-    this.refreshStatus();
-
-    if (this.messenger.getSessionId()) {
-      this.setState('connecting');
-      this.log('Authorization successful. Connecting to live chat...');
-      this.setupLiveChat();
-    } else {
-      this.log('Authorization successful. Start a session and press Connect when ready.');
-    }
-  }
-
-  buildRedirectUriWithoutOAuthParams() {
-    try {
-      const url = new URL(window.location.href);
-      url.search = '';
-      url.hash = '';
-      return url.toString();
-    } catch (err) {
-      return `${window.location.origin}${window.location.pathname}`;
-    }
-  }
-
-
-  applyLocalTokenResponse(data) {
-    const expiresAt = Number(data?.expires_at) || Date.now() + 3540 * 1000;
-    this.token = {
-      accessToken: data.access_token,
-      refreshToken: null,
-      scope: data.scope || YT_SCOPES.join(' '),
-      tokenType: data.token_type || 'Bearer',
-      expiresAt
-    };
-    storage.set(TOKEN_KEY, this.token);
-    this.refreshSubscriberCapability(this.token, { force: true });
-    this.refreshStatus();
-  }
 
   async restoreLocalAuth() {
     try {
@@ -833,16 +652,6 @@ export class YoutubePlugin extends BasePlugin {
     return true;
   }
 
-  async handleLocalOAuthCallback() {
-    const restored = await this.restoreLocalAuth();
-    if (!restored) {
-      throw new Error('Google returned to SoR, but the local server has no saved YouTube authorization.');
-    }
-    if (this.messenger.getSessionId()) {
-      this.setState('connecting');
-      await this.setupLiveChat();
-    }
-  }
 
   isTokenExpired() {
     if (!this.token || !this.token.expiresAt) {
