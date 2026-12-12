@@ -71,7 +71,10 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     const client = createYouTubeLiveChat({
       mode: 'stream',
       logger: createLogger(this),
-      tokenProvider: async () => this.token,
+      tokenProvider: async () => {
+        await this.ensureLocalAccessToken();
+        return this.token;
+      },
       chatIdResolver: async () => this.liveChatId,
       fetchImplementation: (...args) => fetch(...args),
       abortControllerFactory: () => new AbortController()
