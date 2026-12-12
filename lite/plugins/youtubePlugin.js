@@ -5,6 +5,8 @@ import { safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
 
 
 const TOKEN_KEY = 'youtube.token';
+const LOCAL_TOKEN_SOURCE = 'sor-local-server';
+const YOUTUBE_READONLY_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
 const CHAT_ID_KEY = 'youtube.chatId';
 const CHAT_ID_SOURCE_KEY = 'youtube.chatIdSource';
 const CHANNEL_KEY = 'youtube.channel';
@@ -53,6 +55,12 @@ export class YoutubePlugin extends BasePlugin {
     this.authButton = null;
 
     this.token = storage.get(TOKEN_KEY, null);
+    // Tokens from the previous hosted OAuth flow cannot authorize the local
+    // helper's API client. Discard legacy browser-only tokens on migration.
+    if (this.token && this.token.authSource !== LOCAL_TOKEN_SOURCE) {
+      storage.remove(TOKEN_KEY);
+      this.token = null;
+    }
     this.channelInfo = storage.get(CHANNEL_KEY, null);
     this.pollTimer = null;
     this.pollGeneration = 0;
@@ -624,9 +632,37 @@ export class YoutubePlugin extends BasePlugin {
     }
   }
 
+  applyLocalTokenResponse(data) {
+    const accessToken = typeof data?.access_token === 'string' ? data.access_token.trim() : '';
+    const expiresAt = Number(data?.expires_at);
+    if (!accessToken) {
+      throw new Error('The SoR local server returned no YouTube access token.');
+    }
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      throw new Error('The SoR local server returned an invalid or expired YouTube access token.');
+    }
+
+    const tokenData = {
+      accessToken,
+      scope: typeof data.scope === 'string' && data.scope.trim()
+        ? data.scope
+        : YOUTUBE_READONLY_SCOPE,
+      tokenType: data.token_type || 'Bearer',
+      expiresAt,
+      refreshToken: null,
+      authSource: LOCAL_TOKEN_SOURCE
+    };
+
+    storage.set(TOKEN_KEY, tokenData);
+    this.token = tokenData;
+    this.refreshSubscriberCapability(tokenData, { force: true });
+    this.refreshStatus();
+    return tokenData;
+  }
+
   async ensureLocalAccessToken() {
     if (
-      this.token &&
+      this.token?.authSource === LOCAL_TOKEN_SOURCE &&
       !this.isTokenExpired() &&
       Number(this.token.expiresAt) > Date.now() + 60_000
     ) {
@@ -1694,7 +1730,7 @@ export class YoutubePlugin extends BasePlugin {
     if (!scopeValue) {
       return false;
     }
-    const requiredScope = 'https://www.googleapis.com/auth/youtube.readonly';
+    const requiredScope = YOUTUBE_READONLY_SCOPE;
     if (Array.isArray(scopeValue)) {
       return scopeValue.includes(requiredScope);
     }
