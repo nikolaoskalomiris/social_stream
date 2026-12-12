@@ -1,0 +1,335 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+
+const ROOT = path.resolve(__dirname, '..');
+const HOST = process.env.SOR_HOST || '127.0.0.1';
+const PORT = Number(process.env.SOR_PORT || 8080);
+const ORIGIN = \`http://\${HOST}:\${PORT}\`;
+const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || \`\${ORIGIN}/api/youtube/callback\`;
+const CONFIG_DIR = path.join(os.homedir(), '.config', 'sor-stream-control');
+const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
+const TOKEN_FILE = path.join(CONFIG_DIR, 'youtube-token.json');
+const SCOPES = [
+  'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/youtube.channel-memberships.creator'
+];
+const pendingAuthorizations = new Map();
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff': 'font/woff',
+  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg', '.wav': 'audio/wav', '.webm': 'video/webm'
+};
+
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body)
+  });
+  res.end(body);
+}
+
+function loadClientConfig() {
+  const envClientId = (process.env.SOR_GOOGLE_CLIENT_ID || '').trim();
+  const envClientSecret = (process.env.SOR_GOOGLE_CLIENT_SECRET || '').trim();
+  if (envClientId && envClientSecret) {
+    return { clientId: envClientId, clientSecret: envClientSecret };
+  }
+  if (!fs.existsSync(CLIENT_FILE)) {
+    throw new Error(\`Google OAuth client file not found: \${CLIENT_FILE}\`);
+  }
+  const parsed = JSON.parse(fs.readFileSync(CLIENT_FILE, 'utf8'));
+  const client = parsed.web || parsed.installed || parsed;
+  if (!client.client_id || !client.client_secret) {
+    throw new Error('The Google OAuth JSON must contain client_id and client_secret. Create a Web application OAuth client.');
+  }
+  return { clientId: client.client_id, clientSecret: client.client_secret };
+}
+
+function readTokenFile() {
+  try {
+    return JSON.parse(fs.readFileSync(TOKEN_FILE, 'utf8'));
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function saveTokenFile(token) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(CONFIG_DIR, 0o700); } catch (_) {}
+  const temporary = \`\${TOKEN_FILE}.\${process.pid}.tmp\`;
+  fs.writeFileSync(temporary, \`\${JSON.stringify(token, null, 2)}\n\`, { mode: 0o600 });
+  fs.renameSync(temporary, TOKEN_FILE);
+  try { fs.chmodSync(TOKEN_FILE, 0o600); } catch (_) {}
+}
+
+function removeTokenFile() {
+  try { fs.unlinkSync(TOKEN_FILE); } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function exchangeForm(body) {
+  const response = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(result.error_description || result.error || \`Google token endpoint returned HTTP \${response.status}.\`);
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+async function getFreshToken() {
+  let saved = readTokenFile();
+  if (!saved) return null;
+  if (saved.access_token && Number(saved.expires_at) > Date.now() + 60_000) return saved;
+  if (!saved.refresh_token) return saved.access_token ? saved : null;
+
+  const client = loadClientConfig();
+  const refreshed = await exchangeForm({
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    refresh_token: saved.refresh_token,
+    grant_type: 'refresh_token'
+  });
+  saved = {
+    ...saved,
+    access_token: refreshed.access_token,
+    token_type: refreshed.token_type || saved.token_type || 'Bearer',
+    scope: refreshed.scope || saved.scope || SCOPES.join(' '),
+    expires_at: Date.now() + Math.max((Number(refreshed.expires_in) || 3600) - 60, 0) * 1000,
+    refreshed_at: new Date().toISOString()
+  };
+  saveTokenFile(saved);
+  return saved;
+}
+
+function assertLocalRequest(req) {
+  const expectedHost = \`\${HOST}:\${PORT}\`;
+  if (req.headers.host !== expectedHost) {
+    const error = new Error(\`Use \${ORIGIN} to open SoR STREAM CONTROL.\`);
+    error.status = 403;
+    throw error;
+  }
+  const origin = req.headers.origin;
+  if (origin && origin !== ORIGIN) {
+    const error = new Error('Request origin is not allowed by the local SoR server.');
+    error.status = 403;
+    throw error;
+  }
+}
+
+function htmlPage(title, message, isError = false) {
+  const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+  return \`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\${escape(title)}</title><body style="margin:0;padding:2rem;background:#202124;color:#e8edf4;font:16px/1.5 system-ui,sans-serif"><main style="max-width:42rem;margin:5vh auto;padding:2rem;background:#28292c;border-radius:14px"><h1>\${escape(title)}</h1><p>\${escape(message)}</p>\${isError ? '<p>Return to the SoR CAPTURE dock, check the local authentication setup, and try again.</p>' : '<p>You can close this tab and return to OBS.</p>'}<p><a style="color:#8ab4f8" href="/lite/index.html?view=dock">Open SoR STREAM CONTROL</a></p></main></body></html>\`;
+}
+
+async function handleApi(req, res, url) {
+  assertLocalRequest(req);
+
+  if (req.method === 'GET' && url.pathname === '/api/youtube/start') {
+    let client;
+    try { client = loadClientConfig(); }
+    catch (error) { sendJson(res, 503, { error: error.message, configured: false }); return; }
+
+    const state = crypto.randomBytes(32).toString('base64url');
+    const verifier = crypto.randomBytes(48).toString('base64url');
+    const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+    pendingAuthorizations.set(state, { verifier, expiresAt: Date.now() + 10 * 60_000 });
+    for (const [key, value] of pendingAuthorizations) {
+      if (value.expiresAt <= Date.now()) pendingAuthorizations.delete(key);
+    }
+
+    const authorization = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    authorization.search = new URLSearchParams({
+      client_id: client.clientId,
+      redirect_uri: REDIRECT_URI,
+      response_type: 'code',
+      scope: SCOPES.join(' '),
+      access_type: 'offline',
+      prompt: 'consent',
+      include_granted_scopes: 'true',
+      state,
+      code_challenge: challenge,
+      code_challenge_method: 'S256'
+    }).toString();
+    sendJson(res, 200, { authorizationUrl: authorization.toString() });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/youtube/session') {
+    let client;
+    try { client = loadClientConfig(); }
+    catch (error) { sendJson(res, 503, { configured: false, authenticated: false, error: error.message }); return; }
+    try {
+      const token = await getFreshToken();
+      if (!token || !token.access_token) {
+        sendJson(res, 200, { configured: true, authenticated: false, clientIdHint: \`\${client.clientId.slice(0, 8)}…\` });
+        return;
+      }
+      sendJson(res, 200, {
+        configured: true,
+        authenticated: true,
+        access_token: token.access_token,
+        token_type: token.token_type || 'Bearer',
+        scope: token.scope || SCOPES.join(' '),
+        expires_at: token.expires_at,
+        refresh_supported: Boolean(token.refresh_token)
+      });
+    } catch (error) {
+      sendJson(res, 401, { configured: true, authenticated: false, error: \`Could not refresh the saved YouTube authorization: \${error.message}\` });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/youtube/signout') {
+    const token = readTokenFile();
+    removeTokenFile();
+    if (token) {
+      const revokeValue = token.refresh_token || token.access_token;
+      if (revokeValue) {
+        try {
+          await fetch('https://oauth2.googleapis.com/revoke', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ token: revokeValue })
+          });
+        } catch (_) {}
+      }
+    }
+    sendJson(res, 200, { signedOut: true });
+    return;
+  }
+
+  sendJson(res, 404, { error: 'Local API route not found.' });
+}
+
+async function handleCallback(req, res, url) {
+  const googleError = url.searchParams.get('error');
+  const state = url.searchParams.get('state') || '';
+  const pending = pendingAuthorizations.get(state);
+  pendingAuthorizations.delete(state);
+
+  if (googleError) {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(htmlPage('YouTube authorization was not completed', \`Google returned: \${googleError}\`, true));
+    return;
+  }
+  if (!pending || pending.expiresAt <= Date.now()) {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(htmlPage('YouTube authorization expired', 'The authorization state was missing or expired. Start sign-in again from SoR CAPTURE.', true));
+    return;
+  }
+
+  try {
+    const code = url.searchParams.get('code');
+    if (!code) throw new Error('Google did not return an authorization code.');
+    const client = loadClientConfig();
+    const tokenResponse = await exchangeForm({
+      code,
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      redirect_uri: REDIRECT_URI,
+      grant_type: 'authorization_code',
+      code_verifier: pending.verifier
+    });
+    if (!tokenResponse.access_token) throw new Error('Google token response did not contain an access token.');
+
+    const previous = readTokenFile();
+    const expiresIn = Number(tokenResponse.expires_in) || 3600;
+    const saved = {
+      access_token: tokenResponse.access_token,
+      refresh_token: tokenResponse.refresh_token || previous?.refresh_token || null,
+      token_type: tokenResponse.token_type || 'Bearer',
+      scope: tokenResponse.scope || SCOPES.join(' '),
+      expires_at: Date.now() + Math.max(expiresIn - 60, 0) * 1000,
+      authorized_at: new Date().toISOString()
+    };
+    saveTokenFile(saved);
+
+    res.writeHead(302, { Location: '/lite/index.html?view=dock&youtube_local_auth=complete', 'Cache-Control': 'no-store' });
+    res.end();
+  } catch (error) {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(htmlPage('YouTube authorization failed', error.message || 'The authorization code could not be exchanged.', true));
+  }
+}
+
+async function serveStatic(req, res, url) {
+  let pathname;
+  try { pathname = decodeURIComponent(url.pathname); }
+  catch (_) { res.writeHead(400); res.end('Bad URL'); return; }
+  if (pathname === '/') pathname = '/lite/index.html';
+  if (pathname.split('/').some(part => part === '.git' || part === 'node_modules' || part.startsWith('.'))) {
+    res.writeHead(404); res.end('Not found'); return;
+  }
+  const filePath = path.resolve(ROOT, \`.\${pathname}\`);
+  if (!filePath.startsWith(\`\${ROOT}\${path.sep}\`)) {
+    res.writeHead(403); res.end('Forbidden'); return;
+  }
+  let stat;
+  try { stat = await fs.promises.stat(filePath); }
+  catch (_) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end('Not found'); return; }
+  if (!stat.isFile()) { res.writeHead(404); res.end('Not found'); return; }
+  const contentType = MIME_TYPES[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+  res.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer'
+  });
+  if (req.method === 'HEAD') { res.end(); return; }
+  fs.createReadStream(filePath).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  let url;
+  try { url = new URL(req.url, ORIGIN); }
+  catch (_) { res.writeHead(400); res.end('Bad request'); return; }
+
+  try {
+    if (url.pathname === '/api/youtube/callback' && req.method === 'GET') {
+      await handleCallback(req, res, url);
+      return;
+    }
+    if (url.pathname.startsWith('/api/')) {
+      await handleApi(req, res, url);
+      return;
+    }
+    if (!['GET', 'HEAD'].includes(req.method)) {
+      res.writeHead(405, { Allow: 'GET, HEAD' }); res.end('Method not allowed'); return;
+    }
+    await serveStatic(req, res, url);
+  } catch (error) {
+    sendJson(res, Number(error.status) || 500, { error: error.message || 'Local server error.' });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(\`SoR STREAM CONTROL: \${ORIGIN}/lite/index.html?view=dock\`);
+  console.log(\`YouTube OAuth redirect URI: \${REDIRECT_URI}\`);
+  console.log(\`Google OAuth client file: \${CLIENT_FILE}\`);
+  console.log('This server listens on loopback only; it is not exposed to your LAN.');
+});
+
+process.on('SIGINT', () => server.close(() => process.exit(0)));
+process.on('SIGTERM', () => server.close(() => process.exit(0)));
