@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 
 async function reservePort() {
@@ -16,6 +17,25 @@ async function reservePort() {
   const port = listener.address().port;
   await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
   return port;
+}
+
+function requestWithHost(port, host, origin) {
+  return new Promise((resolve, reject) => {
+    const request = http.request({
+      hostname: '127.0.0.1',
+      port,
+      path: '/api/youtube/session',
+      method: 'GET',
+      headers: { Host: host, Origin: origin }
+    }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; });
+      response.on('end', () => resolve({ status: response.statusCode, body }));
+    });
+    request.once('error', reject);
+    request.end();
+  });
 }
 
 async function waitForServer(url, child, getOutput) {
@@ -119,6 +139,25 @@ async function waitForServer(url, child, getOutput) {
     const configuredSession = await configuredSessionResponse.json();
     assert.equal(configuredSession.configured, true);
     assert.equal(configuredSession.authenticated, false);
+
+    const localhostSessionResponse = await requestWithHost(
+      port,
+      `localhost:${port}`,
+      `http://localhost:${port}`
+    );
+    assert.equal(
+      localhostSessionResponse.status,
+      200,
+      'The Twitch localhost origin must be allowed to use the local YouTube API'
+    );
+    assert.equal(JSON.parse(localhostSessionResponse.body).configured, true);
+
+    const rejectedHostResponse = await requestWithHost(
+      port,
+      `untrusted.example:${port}`,
+      'https://untrusted.example'
+    );
+    assert.equal(rejectedHostResponse.status, 403, 'Non-loopback Host headers must remain rejected');
 
     const signOutResponse = await fetch(`${origin}/api/youtube/signout`, { method: 'POST' });
     assert.equal(signOutResponse.status, 200);
