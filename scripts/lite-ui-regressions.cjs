@@ -34,7 +34,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.getByRole('button', { name: 'Twitch options', exact: true }).click();
     const twitchClientId = page.getByLabel('Twitch Client ID (required for local OAuth)', { exact: true });
     assert.equal(await twitchClientId.isVisible(), true);
-    assert.match(await page.locator('[data-plugin-id="twitch"] .field__help').textContent(), /127\.0\.0\.1:8080\/lite\/index\.html/);
+    assert.match(await page.locator('[data-plugin-id="twitch"] .field__help').textContent(), /127\.0\.0\.1:4249\/lite\/index\.html/);
     await twitchClientId.fill('fixture-twitch-client-id');
     await twitchClientId.blur();
     assert.equal(
