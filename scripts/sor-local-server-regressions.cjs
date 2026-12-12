@@ -22,7 +22,7 @@ async function waitForServer(url, child, getOutput) {
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
-      throw new Error(\`Local server exited before becoming ready. Output: \${getOutput()}\`);
+      throw new Error(`Local server exited before becoming ready. Output: ${getOutput()}`);
     }
     try {
       const response = await fetch(url);
@@ -30,7 +30,7 @@ async function waitForServer(url, child, getOutput) {
     } catch (_) {}
     await new Promise(resolve => setTimeout(resolve, 100));
   }
-  throw new Error(\`Local server did not become ready. Output: \${getOutput()}\`);
+  throw new Error(`Local server did not become ready. Output: ${getOutput()}`);
 }
 
 (async () => {
@@ -38,7 +38,7 @@ async function waitForServer(url, child, getOutput) {
   const serverPath = path.join(__dirname, 'sor-local-server.cjs');
   const port = await reservePort();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sor-local-auth-test-'));
-  const origin = \`http://127.0.0.1:\${port}\`;
+  const origin = `http://127.0.0.1:${port}`;
   let output = '';
   const child = spawn(process.execPath, [serverPath], {
     cwd: repoRoot,
@@ -57,17 +57,17 @@ async function waitForServer(url, child, getOutput) {
   child.stderr.on('data', chunk => { output += chunk.toString(); });
 
   try {
-    const page = await waitForServer(\`\${origin}/lite/index.html\`, child, () => output);
+    const page = await waitForServer(`${origin}/lite/index.html`, child, () => output);
     assert.equal(page.status, 200);
     assert.match(await page.text(), /SoR STREAM CONTROL/i);
 
-    const sessionResponse = await fetch(\`\${origin}/api/youtube/session\`);
+    const sessionResponse = await fetch(`${origin}/api/youtube/session`);
     assert.equal(sessionResponse.status, 503);
     const sessionData = await sessionResponse.json();
     assert.equal(sessionData.configured, false);
     assert.equal(sessionData.authenticated, false);
 
-    const startResponse = await fetch(\`\${origin}/api/youtube/start\`);
+    const startResponse = await fetch(`${origin}/api/youtube/start`);
     assert.equal(startResponse.status, 503);
     const startData = await startResponse.json();
     assert.equal(startData.configured, false);
@@ -97,14 +97,14 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(configuredSession.configured, true);
     assert.equal(configuredSession.authenticated, false);
 
-    const signOutResponse = await fetch(\`\${origin}/api/youtube/signout\`, { method: 'POST' });
+    const signOutResponse = await fetch(`${origin}/api/youtube/signout`, { method: 'POST' });
     assert.equal(signOutResponse.status, 200);
     assert.equal((await signOutResponse.json()).signedOut, true);
 
-    const blocked = await fetch(\`\${origin}/.git/config\`);
+    const blocked = await fetch(`${origin}/.git/config`);
     assert.equal(blocked.status, 404);
 
-    console.log('SoR local server: static hosting, missing-credentials guidance, sign-out endpoint, and hidden-file blocking pass');
+    console.log('SoR local server: static hosting, missing credentials, PKCE authorization URL, sign-out, and hidden-file blocking pass');
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => {
