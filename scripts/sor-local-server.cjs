@@ -10,6 +10,11 @@ const ROOT = path.resolve(__dirname, '..');
 const HOST = process.env.SOR_HOST || '127.0.0.1';
 const PORT = Number(process.env.SOR_PORT || 8080);
 const ORIGIN = `http://${HOST}:${PORT}`;
+// The server binds to loopback IPv4 by default. Accept both loopback URL
+// hostnames so Twitch can use localhost while Google's registered callback
+// continues to use 127.0.0.1.
+const LOCAL_HOSTS = new Set([ `${HOST}:${PORT}`, `127.0.0.1:${PORT}`, `localhost:${PORT}` ]);
+const LOCAL_ORIGINS = new Set([...LOCAL_HOSTS].map((host) => `http://${host}`));
 const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || `${ORIGIN}/api/youtube/callback`;
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'sor-stream-control');
 const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
@@ -127,14 +132,13 @@ async function getFreshToken() {
 }
 
 function assertLocalRequest(req) {
-  const expectedHost = `${HOST}:${PORT}`;
-  if (req.headers.host !== expectedHost) {
-    const error = new Error(`Use ${ORIGIN} to open SoR STREAM CONTROL.`);
+  if (!LOCAL_HOSTS.has(req.headers.host)) {
+    const error = new Error(`Use ${ORIGIN} or http://localhost:${PORT} to open SoR STREAM CONTROL.`);
     error.status = 403;
     throw error;
   }
   const origin = req.headers.origin;
-  if (origin && origin !== ORIGIN) {
+  if (origin && !LOCAL_ORIGINS.has(origin)) {
     const error = new Error('Request origin is not allowed by the local SoR server.');
     error.status = 403;
     throw error;
@@ -159,7 +163,11 @@ async function handleApi(req, res, url) {
     const state = crypto.randomBytes(32).toString('base64url');
     const verifier = crypto.randomBytes(48).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
-    pendingAuthorizations.set(state, { verifier, expiresAt: Date.now() + 10 * 60_000 });
+    pendingAuthorizations.set(state, {
+      verifier,
+      returnOrigin: `http://${req.headers.host}`,
+      expiresAt: Date.now() + 10 * 60_000
+    });
     for (const [key, value] of pendingAuthorizations) {
       if (value.expiresAt <= Date.now()) pendingAuthorizations.delete(key);
     }
@@ -271,7 +279,8 @@ async function handleCallback(req, res, url) {
     };
     saveTokenFile(saved);
 
-    res.writeHead(302, { Location: '/lite/index.html?view=dock&youtube_local_auth=complete', 'Cache-Control': 'no-store' });
+    const returnUrl = new URL('/lite/index.html?view=dock&youtube_local_auth=complete', pending.returnOrigin || ORIGIN);
+    res.writeHead(302, { Location: returnUrl.toString(), 'Cache-Control': 'no-store' });
     res.end();
   } catch (error) {
     res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
