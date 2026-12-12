@@ -99,7 +99,9 @@ async function getFreshToken() {
   let saved = readTokenFile();
   if (!saved) return null;
   if (saved.access_token && Number(saved.expires_at) > Date.now() + 60_000) return saved;
-  if (!saved.refresh_token) return saved.access_token ? saved : null;
+  if (!saved.refresh_token) {
+    return saved.access_token && Number(saved.expires_at) > Date.now() ? saved : null;
+  }
 
   const client = loadClientConfig();
   const refreshed = await exchangeForm({
