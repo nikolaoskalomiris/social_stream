@@ -113,14 +113,16 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   renderSettings(container) {
-    const clientIdRow = document.createElement('label');
+    const clientIdRow = document.createElement('div');
     clientIdRow.className = 'field';
 
-    const clientIdLabel = document.createElement('span');
+    const clientIdLabel = document.createElement('label');
     clientIdLabel.className = 'field__label';
+    clientIdLabel.htmlFor = 'twitch-client-id';
     clientIdLabel.textContent = 'Twitch Client ID (required for local OAuth)';
 
     const clientIdInput = document.createElement('input');
+    clientIdInput.id = 'twitch-client-id';
     clientIdInput.type = 'text';
     clientIdInput.autocomplete = 'off';
     clientIdInput.spellcheck = false;
