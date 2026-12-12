@@ -1,0 +1,96 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+
+async function reservePort() {
+  const listener = net.createServer();
+  await new Promise((resolve, reject) => {
+    listener.once('error', reject);
+    listener.listen(0, '127.0.0.1', resolve);
+  });
+  const port = listener.address().port;
+  await new Promise((resolve, reject) => listener.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function waitForServer(url, child, getOutput) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(\`Local server exited before becoming ready. Output: \${getOutput()}\`);
+    }
+    try {
+      const response = await fetch(url);
+      if (response.status === 200) return response;
+    } catch (_) {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(\`Local server did not become ready. Output: \${getOutput()}\`);
+}
+
+(async () => {
+  const repoRoot = path.resolve(__dirname, '..');
+  const serverPath = path.join(__dirname, 'sor-local-server.cjs');
+  const port = await reservePort();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sor-local-auth-test-'));
+  const origin = \`http://127.0.0.1:\${port}\`;
+  let output = '';
+  const child = spawn(process.execPath, [serverPath], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      SOR_HOST: '127.0.0.1',
+      SOR_PORT: String(port),
+      SOR_GOOGLE_CLIENT_ID: '',
+      SOR_GOOGLE_CLIENT_SECRET: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  child.stdout.on('data', chunk => { output += chunk.toString(); });
+  child.stderr.on('data', chunk => { output += chunk.toString(); });
+
+  try {
+    const page = await waitForServer(\`\${origin}/lite/index.html\`, child, () => output);
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /SoR STREAM CONTROL/i);
+
+    const sessionResponse = await fetch(\`\${origin}/api/youtube/session\`);
+    assert.equal(sessionResponse.status, 503);
+    const sessionData = await sessionResponse.json();
+    assert.equal(sessionData.configured, false);
+    assert.equal(sessionData.authenticated, false);
+
+    const startResponse = await fetch(\`\${origin}/api/youtube/start\`);
+    assert.equal(startResponse.status, 503);
+    const startData = await startResponse.json();
+    assert.equal(startData.configured, false);
+    assert.match(startData.error, /google-oauth-client\.json/i);
+
+    const signOutResponse = await fetch(\`\${origin}/api/youtube/signout\`, { method: 'POST' });
+    assert.equal(signOutResponse.status, 200);
+    assert.equal((await signOutResponse.json()).signedOut, true);
+
+    const blocked = await fetch(\`\${origin}/.git/config\`);
+    assert.equal(blocked.status, 404);
+
+    console.log('SoR local server: static hosting, missing-credentials guidance, sign-out endpoint, and hidden-file blocking pass');
+  } finally {
+    child.kill('SIGTERM');
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', resolve);
+      setTimeout(resolve, 1500);
+    });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
