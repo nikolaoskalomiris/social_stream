@@ -844,7 +844,7 @@ export class YoutubePlugin extends BasePlugin {
     }
   }
 
-  async isTokenExpired() {
+  isTokenExpired() {
     if (!this.token || !this.token.expiresAt) {
       return true;
     }
