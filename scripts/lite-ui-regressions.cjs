@@ -115,7 +115,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.screenshot({ path: 'artifacts/lite-review/mobile.png', fullPage: true });
     await page.goto('http://127.0.0.1:4249/lite/guide.html');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Guide must fit mobile');
-    assert.equal(await page.locator('h1').textContent(), 'Get chat into your overlay');
+    assert.equal(await page.locator('h1').textContent(), 'SoR STREAM CONTROL · OBS setup');
     await page.screenshot({ path: 'artifacts/lite-review/guide-mobile.png', fullPage: true });
     await page.goto('http://127.0.0.1:4249/lite/index.html?view=activity');
     await page.waitForFunction(() => document.body.classList.contains('activity-popout'));
