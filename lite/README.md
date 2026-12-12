@@ -25,9 +25,9 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 
 For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.html). The recommended SoR workflow keeps capture running in one OBS Custom Browser Dock and displays the private unified chat feed in a second OBS Custom Browser Dock. Standalone overlay mode runs its own capture instead.
 
-1. Serve the project as usual (local dev server or deployed site) and open `lite/index.html`.
+1. For local use, start the Node server from the repository root with `node scripts/sor-local-server.cjs`, then open `http://127.0.0.1:8080/lite/index.html?view=dock`. See **Local YouTube OAuth setup** below before signing in to YouTube.
 2. Generate or enter a session ID, then click **Save session ID** if you want to override the auto-generated value. Keep the session handy for the matching `dock.html` overlay URL.
-3. Sign in for YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
+3. Sign in to YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
 4. Copy the generated `dock.html?session=YOUR_ID` URL into a second OBS Custom Browser Dock for private chat monitoring. Use a scene Browser Source only when you intentionally want the chat visible to viewers.
 
 The overlay URL is visible and selectable if clipboard access is blocked. Overlay tweaks change that URL; copy it again into OBS after changing them. Session edits apply on **Save session ID** or Enter, not when leaving the input.
@@ -36,12 +36,27 @@ Avoid capturing the same channel twice in one session through Lite, the extensio
 
 ### OAuth and self-hosting
 
-The standard hosted Lite page uses the built-in provider configuration. Self-hosting OAuth requires compatible application/redirect configuration; it is not enough to copy the page to another domain. The current code builds redirect URIs from the page URL without query or fragment:
+The local SoR deployment uses its own YouTube OAuth code-exchange helper. It does not send the client secret or refresh token to the browser or store them in this repository.
 
-- **YouTube**: `https://your-domain/lite/index.html`
-- **Twitch**: `https://your-domain/lite/index.html`
+1. Install Node.js 18 or later. No npm packages are required by the local server.
+2. In Google Cloud Console, create a project and enable **YouTube Data API v3**.
+3. Configure the OAuth consent screen as **External** and, while testing, add your own Google account as a test user.
+4. Create an OAuth client ID of type **Web application**. Add this exact authorized redirect URI:
 
-Twitch returns an access token to this page. YouTube uses the hosted `sso.socialstream.ninja/youtube` bridge for code exchange and refresh, with a legacy `ytauth` fallback. These are implementation details, not services users need to configure for the standard hosted page.
+   `http://127.0.0.1:8080/api/youtube/callback`
+
+5. Download the OAuth client JSON. Place it outside the repository at:
+
+   `~/.config/sor-stream-control/google-oauth-client.json`
+
+   Restrict the directory and file to your Linux user (`chmod 700 ~/.config/sor-stream-control` and `chmod 600 ~/.config/sor-stream-control/google-oauth-client.json`).
+6. Stop any other server using port 8080, then run `node scripts/sor-local-server.cjs` from the repository root. Open `http://127.0.0.1:8080/lite/index.html?view=dock`.
+
+The helper binds to loopback only, serves the Lite files, handles the Google callback, exchanges authorization codes, and refreshes access tokens. The refresh token and client secret remain in `~/.config/sor-stream-control/`; only short-lived access tokens are exposed to the local page. The OAuth redirect URI in Google Cloud must match exactly.
+
+The current YouTube integration requests `youtube.readonly` and `youtube.channel-memberships.creator`. YouTube Data API usage is quota-based, not billed per request; the documented default is 10,000 quota units per day for most endpoints. An OAuth consent screen left in External **Testing** mode issues refresh tokens that expire after seven days for these YouTube scopes, so testing mode requires periodic reauthorization. Production publishing may trigger Google's verification requirements for sensitive scopes.
+
+Twitch continues to use its existing provider OAuth flow. Its redirect URI and authorized callback settings are separate from YouTube's. For a self-hosted Twitch OAuth application, its callback must also be registered with Twitch.
 
 ## SoR broadcast discovery and quota notes
 
@@ -107,6 +122,8 @@ shared/
 - Activity logging stays lightweight unless debug mode is enabled; adjust in `app.js` if you need deeper instrumentation.
 
 ## Local validation
+
+Run `node scripts/sor-local-server-regressions.cjs` to validate the local static server and the unauthenticated OAuth-helper responses without contacting Google.
 
 Run `node scripts/lite-obs-modes-regressions.cjs` for the standalone capture path, reload behavior, OAuth view restoration, and dock configuration. These are browser fixtures, not a live OBS authentication certification.
 
