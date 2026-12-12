@@ -579,6 +579,7 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async isLiveChatIdActive(chatId) {
+    await this.ensureLocalAccessToken();
     if (!chatId) {
       return false;
     }
@@ -632,23 +633,22 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   beginAuth() {
-    const storedClientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
-    const clientId = storedClientId || DEFAULT_CLIENT_ID;
-    storage.set(CLIENT_ID_KEY, clientId);
-
-    const redirectUri = buildCanonicalRedirectUri();
-    const state = `${this.id}:${randomSessionId()}`;
-    storage.set(STATE_KEY, state);
-    storage.set(REDIRECT_KEY, redirectUri);
-
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      scope: YT_SCOPES.join(' '),
-      state
-    });
-
-    window.location.assign(`${AUTH_BASE_URL}/auth?${params.toString()}`);
+    fetch('/api/youtube/start', {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    })
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.authorizationUrl) {
+          throw new Error(data.error || 'The SoR local server could not start YouTube sign-in.');
+        }
+        window.location.assign(data.authorizationUrl);
+      })
+      .catch((error) => {
+        this.reportError(new Error(
+          error?.message || 'YouTube sign-in failed. Check the SoR local server and OAuth configuration.'
+        ));
+      });
   }
 
   async handleOAuthCallback(params) {
@@ -767,7 +767,84 @@ export class YoutubePlugin extends BasePlugin {
     }
   }
 
-  isTokenExpired() {
+
+  applyLocalTokenResponse(data) {
+    const expiresAt = Number(data?.expires_at) || Date.now() + 3540 * 1000;
+    this.token = {
+      accessToken: data.access_token,
+      refreshToken: null,
+      scope: data.scope || YT_SCOPES.join(' '),
+      tokenType: data.token_type || 'Bearer',
+      expiresAt
+    };
+    storage.set(TOKEN_KEY, this.token);
+    this.refreshSubscriberCapability(this.token, { force: true });
+    this.refreshStatus();
+  }
+
+  async restoreLocalAuth() {
+    try {
+      const response = await fetch('/api/youtube/session', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!response.ok) {
+        this.debugLog('Local YouTube auth helper is not configured or unavailable.', { status: response.status });
+        return false;
+      }
+      const data = await response.json();
+      if (!data.authenticated || !data.access_token) {
+        return false;
+      }
+      this.applyLocalTokenResponse(data);
+      this.debugLog('Restored YouTube authorization from the local SoR auth helper.');
+      return true;
+    } catch (error) {
+      this.debugLog('Could not restore local YouTube authorization.', { error: error?.message || error });
+      return false;
+    }
+  }
+
+  async ensureLocalAccessToken() {
+    if (
+      this.token &&
+      !this.isTokenExpired() &&
+      Number(this.token.expiresAt) > Date.now() + 60_000
+    ) {
+      return true;
+    }
+
+    let response;
+    try {
+      response = await fetch('/api/youtube/session', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+    } catch (error) {
+      throw new Error('The SoR local server is unavailable. Start it with: node scripts/sor-local-server.cjs');
+    }
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.authenticated || !data.access_token) {
+      throw new Error(data.error || 'YouTube authorization expired. Sign in again through SoR CAPTURE.');
+    }
+
+    this.applyLocalTokenResponse(data);
+    return true;
+  }
+
+  async handleLocalOAuthCallback() {
+    const restored = await this.restoreLocalAuth();
+    if (!restored) {
+      throw new Error('Google returned to SoR, but the local server has no saved YouTube authorization.');
+    }
+    if (this.messenger.getSessionId()) {
+      this.setState('connecting');
+      await this.setupLiveChat();
+    }
+  }
+
+  async isTokenExpired() {
     if (!this.token || !this.token.expiresAt) {
       return true;
     }
@@ -779,6 +856,7 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   signOut() {
+    fetch('/api/youtube/signout', { method: 'POST' }).catch(() => {});
     this.stopBroadcastDiscovery();
     this.broadcastWaitingLogged = false;
     storage.remove(TOKEN_KEY);
@@ -909,6 +987,7 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async getLiveChatIdFromVideoId(videoId) {
+    await this.ensureLocalAccessToken();
     if (!this.isTokenValid()) {
       throw new Error('YouTube token expired. Please reconnect.');
     }
@@ -950,6 +1029,7 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async resolveLiveChatId() {
+    await this.ensureLocalAccessToken();
     const bypassStoredManual = this.skipStoredManualOnce;
     if (this.skipStoredManualOnce) {
       this.skipStoredManualOnce = false;
@@ -1111,6 +1191,12 @@ export class YoutubePlugin extends BasePlugin {
   async pollChat() {
     const generation = this.pollGeneration;
     if (this.state !== 'connected') {
+      return;
+    }
+    try {
+      await this.ensureLocalAccessToken();
+    } catch (error) {
+      this.reportError(error);
       return;
     }
     if (!this.isTokenValid()) {
@@ -1860,6 +1946,7 @@ export class YoutubePlugin extends BasePlugin {
     if (this.state !== 'connected') {
       return;
     }
+    await this.ensureLocalAccessToken();
     if (!this.isTokenValid()) {
       return;
     }
