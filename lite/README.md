@@ -1,6 +1,10 @@
-# Social Stream Ninja Lite (Web-only mode)
+# SoR STREAM CONTROL
 
-A lightweight web page that replaces the extension workflow by connecting to chat sources directly from the browser and relaying events to `dock.html` via the existing iframe message bus.
+SoR STREAM CONTROL is State Of Reason's OBS-focused customization of Social Stream Ninja Lite. It retains the upstream lightweight browser-based capture architecture while adding automatic YouTube broadcast discovery, a private OBS chat-dock workflow, and SoR visual defaults.
+
+Powered by [Social Stream Ninja](https://github.com/steveseguin/social_stream). This repository retains the upstream GPL-3.0 licence and attribution.
+
+The Lite engine connects to chat sources and relays events to `dock.html` through the existing iframe message bus.
 
 ## Features
 
@@ -12,16 +16,19 @@ A lightweight web page that replaces the extension workflow by connecting to cha
 - A proxy-based TikTok integration exists, but its card is currently hidden by the Lite stylesheet.
 - Activity log for connection and transport events.
 - Explicit OBS dock mode (`?view=dock`) with source and session settings available.
+- Configurable YouTube broadcast discovery (2/3/5/10/30/60 seconds, or Never) that automatically reconnects when the live-chat ID becomes available.
+- SoR default chat theme: neutral charcoal background, Inter typography, and readable message colors.
+- Private OBS workflow: keep capture in one Custom Browser Dock and display chat in a second Custom Browser Dock.
 - Experimental standalone Browser Source (`?view=overlay`) with local capture/display, transparent output, and Escape-to-configure controls. It does not relay to other session overlays.
 
 ## Getting Started
 
-For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.html). Regular overlays and activity popouts need Lite running in a tab or OBS dock. Standalone overlay mode runs its own capture instead.
+For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.html). The recommended SoR workflow keeps capture running in one OBS Custom Browser Dock and displays the private unified chat feed in a second OBS Custom Browser Dock. Standalone overlay mode runs its own capture instead.
 
 1. Serve the project as usual (local dev server or deployed site) and open `lite/index.html`.
 2. Generate or enter a session ID, then click **Save session ID** if you want to override the auto-generated value. Keep the session handy for the matching `dock.html` overlay URL.
 3. Sign in for YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
-4. Open `dock.html?session=YOUR_ID` in another tab/window or OBS browser source to receive the forwarded messages.
+4. Copy the generated `dock.html?session=YOUR_ID` URL into a second OBS Custom Browser Dock for private chat monitoring. Use a scene Browser Source only when you intentionally want the chat visible to viewers.
 
 The overlay URL is visible and selectable if clipboard access is blocked. Overlay tweaks change that URL; copy it again into OBS after changing them. Session edits apply on **Save session ID** or Enter, not when leaving the input.
 
@@ -35,6 +42,12 @@ The standard hosted Lite page uses the built-in provider configuration. Self-hos
 - **Twitch**: `https://your-domain/lite/index.html`
 
 Twitch returns an access token to this page. YouTube uses the hosted `sso.socialstream.ninja/youtube` bridge for code exchange and refresh, with a legacy `ytauth` fallback. These are implementation details, not services users need to configure for the standard hosted page.
+
+## SoR broadcast discovery and quota notes
+
+The YouTube broadcast-detection interval is separate from live-chat message polling. Discovery uses the authenticated `liveBroadcasts.list` endpoint and stops when a live-chat ID becomes available. Message retrieval continues using the polling interval returned by YouTube.
+
+The default discovery interval is 5 seconds. Available options are 2, 3, 5, 10, 30 and 60 seconds, plus **Never** (manual Connect). Each discovery check makes a YouTube Data API request. Faster checks are appropriate for the short pre-stream window, not unattended all-day monitoring. A 2-second interval would make up to 43,200 checks in 24 hours; a 5-second interval up to 17,280. Actual usage stops once the live chat is found, but choose a slower interval or Never when the capture dock may remain idle for long periods.
 
 ## Current Limitations / Next Steps
 

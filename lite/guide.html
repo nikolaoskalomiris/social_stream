@@ -30,9 +30,9 @@
 <body>
   <main class="layout guide-page">
     <article class="card">
-      <a href="./index.html">← Open Lite</a>
-      <h1>Get chat into your overlay</h1>
-      <p>Lite connects supported chat sources from your browser or OBS. With the regular overlay link, keep Lite running in a tab or OBS dock. The experimental standalone OBS mode captures and displays chat in one Browser Source.</p>
+      <a href="./index.html">← Open SoR STREAM CONTROL</a>
+      <h1>SoR STREAM CONTROL · OBS setup</h1>
+      <p>SoR STREAM CONTROL is State Of Reason's OBS-focused customization of Social Stream Ninja Lite. The recommended workflow uses two OBS Custom Browser Docks: one keeps platform capture active, and the other displays your private unified chat feed. The experimental standalone OBS mode captures and displays together.</p>
       <nav aria-label="Guide sections"><a href="#setup">Setup</a> · <a href="#obs">OBS-only setups</a> · <a href="#sources">Sources</a> · <a href="#existing">Existing setups</a> · <a href="#troubleshooting">Troubleshooting</a></nav>
       <h2 id="setup">1. Set up your overlay</h2>
       <ol>
@@ -60,20 +60,28 @@
       <p>Lite's generated link uses the default session password. Password-protected or custom-server setups may need the full app's connection controls. Lite does not replace the full app's capture, automation, moderation, or overlay customization controls.</p>
       <p>Activity's <strong>Donations only</strong> and <strong>Text-to-speech</strong> controls apply to the Lite activity view. Keep the main Lite page open when using its activity popout. Treat your overlay URL as private if you do not want others joining that session.</p>
       <h2 id="obs">Run entirely inside OBS</h2>
-      <h3>Option A: Lite dock + regular overlay</h3>
+      <h3>Option A: Capture dock + private chat dock (recommended SoR workflow)</h3>
       <ol>
-        <li>Open <strong>Run entirely inside OBS</strong> in Lite and copy the <strong>OBS custom dock URL</strong> (<code>lite/index.html?view=dock</code>).</li>
-        <li>Add it under OBS's <strong>Custom Browser Docks</strong>. Sign in and configure sources in that dock. Source Options and session settings remain accessible there.</li>
-        <li>Copy the dock's regular overlay URL into an OBS Browser Source. Keep the Lite dock loaded while capturing. The source only displays messages, so it does not need its own provider sign-in.</li>
+        <li>Open <strong>Run entirely inside OBS</strong> in SoR STREAM CONTROL and copy the <strong>OBS custom dock URL</strong> (<code>lite/index.html?view=dock</code>).</li>
+        <li>Add it under OBS's <strong>Custom Browser Docks</strong>. Sign in to YouTube and Twitch and configure their source options there.</li>
+        <li>Copy the generated chat overlay URL from <strong>Chat Overlay Link</strong> and add it as a second <strong>Custom Browser Dock</strong>. This keeps chat private to the Streaming PC, outside the broadcast canvas.</li>
+        <li>Keep the capture dock loaded while streaming. It can sit behind the visible chat dock; closing it stops capture.</li>
       </ol>
-      <p>This is the simplest OBS-only workflow: capture lives in the dock and display lives in the Browser Source. Closing the dock stops its capture. A desktop browser is not required once setup is complete.</p>
-      <h3>Option B: One capture-and-overlay Browser Source (experimental)</h3>
+      <p>This arrangement keeps the message feed in OBS's dock area and preserves the native scene, source, mixer and streaming controls. A separate desktop browser is not required.</p>
+      <h3>Option B: Capture dock + scene Browser Source (optional)</h3>
+      <ol>
+        <li>Keep the capture dock from Option A loaded.</li>
+        <li>Add the generated overlay URL as a <strong>Browser Source</strong> inside an OBS scene only when you intentionally want chat visible to viewers.</li>
+        <li>Do not add the private monitoring feed to a live scene by accident.</li>
+      </ol>
+      <h3>Option C: One capture-and-overlay Browser Source (experimental)</h3>
       <ol>
         <li>Add the <strong>Standalone capture + overlay URL</strong> (<code>lite/index.html?view=overlay</code>) as an OBS Browser Source.</li>
         <li>Open <strong>Interact</strong> to configure sources. If already configured, press <strong>Escape</strong> in Interact to reopen setup. Sign-in pages and setup controls are visible in this source, so configure it off-air.</li>
         <li>Choose <strong>Show overlay</strong>. The page now displays its own incoming chat on a transparent background. It does not need another Lite tab, dock, or relay connection, and does not feed other session overlays.</li>
         <li>Leave <strong>Shutdown source when not visible</strong> and <strong>Refresh browser source when scene becomes active</strong> off to avoid interrupting capture when changing scenes. See <a href="https://obsproject.com/kb/browser-source" target="_blank" rel="noopener">OBS Browser Source properties</a>.</li>
       </ol>
+      <p>For YouTube, automatic live-broadcast detection is configurable under YouTube Options: 2, 3, 5, 10, 30 or 60 seconds, or <strong>Never</strong> for manual Connect. This setting checks for a broadcast before the live-chat ID is available; it does not change the message polling interval returned by YouTube. The default is 5 seconds. Frequent discovery is intended for the short pre-stream window because every check consumes YouTube Data API quota.</p>
       <p>Saved valid YouTube/Twitch credentials reconnect on startup. For Kick, opt into <strong>Reconnect this Kick channel automatically in OBS modes</strong> in its Options. Configure the channel first. TikTok remains hidden. Layout starts with all messages visible and speech off, independently of the normal activity view's saved preferences.</p>
       <p>OBS docks, OBS Browser Sources, and desktop browsers may use different cookie/storage profiles. Do not assume that configuring a dock signs in an independent Browser Source. If sign-in cannot complete inside your OBS Browser Source, use Option A. Native OBS provider authentication still needs live validation; this mode is experimental.</p>
       <p>Use one capture location per channel. Do not keep a dock capturing the same channel as a standalone capture-and-overlay source. Use OBS's existing-source option when reusing the same capture source across scenes.</p>
