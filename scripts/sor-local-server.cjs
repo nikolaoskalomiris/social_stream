@@ -14,9 +14,10 @@ const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || `${ORIGIN}/api/youtu
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'sor-stream-control');
 const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'youtube-token.json');
+// The Lite integration only reads broadcasts, videos, live chat, and recent
+// subscribers. youtube.readonly authorizes each endpoint used by this client.
 const SCOPES = [
-  'https://www.googleapis.com/auth/youtube.readonly',
-  'https://www.googleapis.com/auth/youtube.channel-memberships.creator'
+  'https://www.googleapis.com/auth/youtube.readonly'
 ];
 const pendingAuthorizations = new Map();
 const MIME_TYPES = {
