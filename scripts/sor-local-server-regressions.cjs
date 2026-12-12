@@ -61,6 +61,13 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(page.status, 200);
     assert.match(await page.text(), /SoR STREAM CONTROL/i);
 
+    const youtubePluginResponse = await fetch(`${origin}/lite/plugins/youtubePlugin.js`);
+    assert.equal(youtubePluginResponse.status, 200);
+    const youtubePluginSource = await youtubePluginResponse.text();
+    assert.match(youtubePluginSource, /applyLocalTokenResponse\(data\)\s*\{/);
+    assert.match(youtubePluginSource, /this\.token\?\.authSource === LOCAL_TOKEN_SOURCE/);
+    assert.match(youtubePluginSource, /hasYouTubeReadOnlyScope/);
+
     const sessionResponse = await fetch(`${origin}/api/youtube/session`);
     assert.equal(sessionResponse.status, 503);
     const sessionData = await sessionResponse.json();
@@ -122,7 +129,7 @@ async function waitForServer(url, child, getOutput) {
       assert.equal(blocked.status, 404, `Sensitive path must not be served: ${secretPath}`);
     }
 
-    console.log('SoR local server: static hosting, missing credentials, least-privilege YouTube scope, PKCE authorization URL, sign-out, and hidden-file blocking pass');
+    console.log('SoR local server: static hosting, local token adapter, least-privilege YouTube scope, PKCE authorization URL, sign-out, and hidden-file blocking pass');
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => {
