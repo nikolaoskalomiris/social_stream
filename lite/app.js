@@ -2025,6 +2025,14 @@ function initMobileNav() {
 }
 
 async function processOAuthCallback(pluginMap) {
+  const localAuthUrl = new URL(window.location.href);
+  if (localAuthUrl.searchParams.has('youtube_local_auth')) {
+    localAuthUrl.searchParams.delete('youtube_local_auth');
+    history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
+    updateSessionStatus('YouTube authorization completed. Checking your live broadcast...', 'success');
+    return;
+  }
+
   const handleParams = async (params) => {
     const state = params.get('state') || '';
     const provider = state.split(':')[0];
@@ -2081,7 +2089,7 @@ function setOverlaySetup(open) {
   renderActivity();
 }
 
-function init() {
+async function init() {
   if (isStandaloneOverlay) {
     document.body.classList.add('standalone-overlay');
     const configured = storage.get('obs.overlayConfigured', false) === true;
@@ -2219,6 +2227,13 @@ function init() {
     plugins = [];
   }
 
+  if (!isActivityPopoutView) {
+    const youtubePlugin = pluginMap.get('youtube');
+    if (youtubePlugin && typeof youtubePlugin.restoreLocalAuth === 'function') {
+      await youtubePlugin.restoreLocalAuth();
+    }
+  }
+
   startSession(storedSession);
   if (!isActivityPopoutView) {
     processOAuthCallback(pluginMap).catch((err) => {
@@ -2239,4 +2254,7 @@ function init() {
 }
 
 
-init();
+init().catch((error) => {
+  console.error('SoR STREAM CONTROL initialization failed', error);
+  updateSessionStatus(error?.message || 'SoR STREAM CONTROL failed to initialize.', 'warn');
+});
