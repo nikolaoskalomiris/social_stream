@@ -9,8 +9,8 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const HOST = process.env.SOR_HOST || '127.0.0.1';
 const PORT = Number(process.env.SOR_PORT || 8080);
-const ORIGIN = \`http://\${HOST}:\${PORT}\`;
-const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || \`\${ORIGIN}/api/youtube/callback\`;
+const ORIGIN = `http://${HOST}:${PORT}`;
+const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || `${ORIGIN}/api/youtube/callback`;
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'sor-stream-control');
 const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'youtube-token.json');
@@ -46,7 +46,7 @@ function loadClientConfig() {
     return { clientId: envClientId, clientSecret: envClientSecret };
   }
   if (!fs.existsSync(CLIENT_FILE)) {
-    throw new Error(\`Google OAuth client file not found: \${CLIENT_FILE}\`);
+    throw new Error(`Google OAuth client file not found: ${CLIENT_FILE}`);
   }
   const parsed = JSON.parse(fs.readFileSync(CLIENT_FILE, 'utf8'));
   const client = parsed.web || parsed.installed || parsed;
@@ -68,8 +68,8 @@ function readTokenFile() {
 function saveTokenFile(token) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(CONFIG_DIR, 0o700); } catch (_) {}
-  const temporary = \`\${TOKEN_FILE}.\${process.pid}.tmp\`;
-  fs.writeFileSync(temporary, \`\${JSON.stringify(token, null, 2)}\n\`, { mode: 0o600 });
+  const temporary = `${TOKEN_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, TOKEN_FILE);
   try { fs.chmodSync(TOKEN_FILE, 0o600); } catch (_) {}
 }
@@ -88,7 +88,7 @@ async function exchangeForm(body) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(result.error_description || result.error || \`Google token endpoint returned HTTP \${response.status}.\`);
+    const error = new Error(result.error_description || result.error || `Google token endpoint returned HTTP ${response.status}.`);
     error.status = response.status;
     throw error;
   }
@@ -123,9 +123,9 @@ async function getFreshToken() {
 }
 
 function assertLocalRequest(req) {
-  const expectedHost = \`\${HOST}:\${PORT}\`;
+  const expectedHost = `${HOST}:${PORT}`;
   if (req.headers.host !== expectedHost) {
-    const error = new Error(\`Use \${ORIGIN} to open SoR STREAM CONTROL.\`);
+    const error = new Error(`Use ${ORIGIN} to open SoR STREAM CONTROL.`);
     error.status = 403;
     throw error;
   }
@@ -141,7 +141,7 @@ function htmlPage(title, message, isError = false) {
   const escape = (value) => String(value).replace(/[&<>"']/g, (char) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
-  return \`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\${escape(title)}</title><body style="margin:0;padding:2rem;background:#202124;color:#e8edf4;font:16px/1.5 system-ui,sans-serif"><main style="max-width:42rem;margin:5vh auto;padding:2rem;background:#28292c;border-radius:14px"><h1>\${escape(title)}</h1><p>\${escape(message)}</p>\${isError ? '<p>Return to the SoR CAPTURE dock, check the local authentication setup, and try again.</p>' : '<p>You can close this tab and return to OBS.</p>'}<p><a style="color:#8ab4f8" href="/lite/index.html?view=dock">Open SoR STREAM CONTROL</a></p></main></body></html>\`;
+  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><body style="margin:0;padding:2rem;background:#202124;color:#e8edf4;font:16px/1.5 system-ui,sans-serif"><main style="max-width:42rem;margin:5vh auto;padding:2rem;background:#28292c;border-radius:14px"><h1>${escape(title)}</h1><p>${escape(message)}</p>${isError ? '<p>Return to the SoR CAPTURE dock, check the local authentication setup, and try again.</p>' : '<p>You can close this tab and return to OBS.</p>'}<p><a style="color:#8ab4f8" href="/lite/index.html?view=dock">Open SoR STREAM CONTROL</a></p></main></body></html>`;
 }
 
 async function handleApi(req, res, url) {
@@ -184,7 +184,7 @@ async function handleApi(req, res, url) {
     try {
       const token = await getFreshToken();
       if (!token || !token.access_token) {
-        sendJson(res, 200, { configured: true, authenticated: false, clientIdHint: \`\${client.clientId.slice(0, 8)}…\` });
+        sendJson(res, 200, { configured: true, authenticated: false, clientIdHint: `${client.clientId.slice(0, 8)}…` });
         return;
       }
       sendJson(res, 200, {
@@ -197,7 +197,7 @@ async function handleApi(req, res, url) {
         refresh_supported: Boolean(token.refresh_token)
       });
     } catch (error) {
-      sendJson(res, 401, { configured: true, authenticated: false, error: \`Could not refresh the saved YouTube authorization: \${error.message}\` });
+      sendJson(res, 401, { configured: true, authenticated: false, error: `Could not refresh the saved YouTube authorization: ${error.message}` });
     }
     return;
   }
@@ -232,7 +232,7 @@ async function handleCallback(req, res, url) {
 
   if (googleError) {
     res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
-    res.end(htmlPage('YouTube authorization was not completed', \`Google returned: \${googleError}\`, true));
+    res.end(htmlPage('YouTube authorization was not completed', `Google returned: ${googleError}`, true));
     return;
   }
   if (!pending || pending.expiresAt <= Date.now()) {
@@ -283,8 +283,8 @@ async function serveStatic(req, res, url) {
   if (pathname.split('/').some(part => part === '.git' || part === 'node_modules' || part.startsWith('.'))) {
     res.writeHead(404); res.end('Not found'); return;
   }
-  const filePath = path.resolve(ROOT, \`.\${pathname}\`);
-  if (!filePath.startsWith(\`\${ROOT}\${path.sep}\`)) {
+  const filePath = path.resolve(ROOT, `.${pathname}`);
+  if (!filePath.startsWith(`${ROOT}${path.sep}`)) {
     res.writeHead(403); res.end('Forbidden'); return;
   }
   let stat;
@@ -327,9 +327,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(\`SoR STREAM CONTROL: \${ORIGIN}/lite/index.html?view=dock\`);
-  console.log(\`YouTube OAuth redirect URI: \${REDIRECT_URI}\`);
-  console.log(\`Google OAuth client file: \${CLIENT_FILE}\`);
+  console.log(`SoR STREAM CONTROL: ${ORIGIN}/lite/index.html?view=dock`);
+  console.log(`YouTube OAuth redirect URI: ${REDIRECT_URI}`);
+  console.log(`Google OAuth client file: ${CLIENT_FILE}`);
   console.log('This server listens on loopback only; it is not exposed to your LAN.');
 });
 
