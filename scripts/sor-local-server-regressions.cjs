@@ -79,6 +79,17 @@ async function waitForServer(url, child, getOutput) {
       web: { client_id: 'sor-fixture.apps.googleusercontent.com', client_secret: 'fixture-secret' }
     }), { mode: 0o600 });
 
+    fs.writeFileSync(path.join(configDirectory, 'google-oauth-client.json'), JSON.stringify({
+      installed: { client_id: 'wrong-client.apps.googleusercontent.com', client_secret: 'fixture-secret' }
+    }), { mode: 0o600 });
+    const wrongClientResponse = await fetch(`${origin}/api/youtube/start`);
+    assert.equal(wrongClientResponse.status, 503);
+    assert.match((await wrongClientResponse.json()).error, /Web application OAuth client/i);
+
+    fs.writeFileSync(path.join(configDirectory, 'google-oauth-client.json'), JSON.stringify({
+      web: { client_id: 'sor-fixture.apps.googleusercontent.com', client_secret: 'fixture-secret' }
+    }), { mode: 0o600 });
+
     const configuredStartResponse = await fetch(`${origin}/api/youtube/start`);
     assert.equal(configuredStartResponse.status, 200);
     const configuredStart = await configuredStartResponse.json();
