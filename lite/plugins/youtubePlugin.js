@@ -926,6 +926,7 @@ export class YoutubePlugin extends BasePlugin {
           manualSource = null;
         }
       } catch (err) {
+        if (setupGeneration !== this.liveChatSetupGeneration) return null;
         if (this.isLiveChatInactiveError(err)) {
           this.log('Stored YouTube live chat ID is no longer active. Clearing saved value.', { liveChatId: manualId });
           this.clearStoredLiveChatId({ silent: true });
