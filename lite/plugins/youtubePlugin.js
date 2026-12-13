@@ -320,11 +320,19 @@ export class YoutubePlugin extends BasePlugin {
       }
 
       if (labelText) {
-        this.streamLabel.textContent = labelText;
-        this.streamLabel.hidden = false;
+        if (this.streamLabel.textContent !== labelText) {
+          this.streamLabel.textContent = labelText;
+        }
+        if (this.streamLabel.hidden) {
+          this.streamLabel.hidden = false;
+        }
       } else {
-        this.streamLabel.textContent = '';
-        this.streamLabel.hidden = true;
+        if (this.streamLabel.textContent) {
+          this.streamLabel.textContent = '';
+        }
+        if (!this.streamLabel.hidden) {
+          this.streamLabel.hidden = true;
+        }
       }
     }
 
