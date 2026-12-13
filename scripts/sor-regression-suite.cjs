@@ -74,6 +74,18 @@ if (!selected.length || selected.some(name => !packages[name])) {
   throw new Error('Unknown regression package: ' + requested);
 }
 
+// Validate the complete manifest before executing its first command.
+for (const name of selected) {
+  for (const command of packages[name]) {
+    const testFiles = command[0] === '--test' ? command.slice(1) : command;
+    for (const testFile of testFiles) {
+      if (!fs.existsSync(testFile)) {
+        throw new Error('Regression manifest references a missing test file: ' + testFile);
+      }
+    }
+  }
+}
+
 const env = { ...process.env };
 if (!env.NODE_PATH) {
   const localModules = path.join(os.homedir(), '.local', 'share', 'sor-playwright', 'node_modules');
