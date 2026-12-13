@@ -1,6 +1,6 @@
 import { BasePlugin } from './basePlugin.js';
 import { storage } from '../utils/storage.js';
-import { randomSessionId, safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
+import { safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
 import { loadScriptSequential } from '../../shared/utils/scriptLoader.js';
 import { renderTwitchNativeEmotes } from '../../shared/utils/twitchEmotes.js';
 import {
@@ -14,7 +14,6 @@ const TOKEN_KEY = 'twitch.token';
 const LOCAL_TOKEN_SOURCE = 'sor-local-server';
 const CLIENT_ID_KEY = 'twitch.clientId';
 const CHANNEL_KEY = 'twitch.channel';
-const STATE_KEY = 'twitch.authState';
 
 const LEGACY_SHARED_CLIENT_ID = 'sjjsgy1sgzxmy346tdkghbyz4gtx0k';
 const TWITCH_SCOPES = [
@@ -31,16 +30,6 @@ const TMI_SOURCES = [
 
 let tmiLoaderPromise = null;
 
-function buildCanonicalRedirectUri() {
-  try {
-    const url = new URL(window.location.href);
-    url.search = '';
-    url.hash = '';
-    return url.toString();
-  } catch (err) {
-    return `${window.location.origin}${window.location.pathname}`;
-  }
-}
 
 export class TwitchPlugin extends BasePlugin {
   constructor(options) {
