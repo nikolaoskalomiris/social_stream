@@ -494,6 +494,7 @@ test('YouTube API Super Chat emits one paid row, with normal chat and backlog be
     const context = vm.createContext({ console, Date,
         getLiveChatConnection: () => fixtureConnection,
         isCurrentLiveChatConnection: connection => connection === fixtureConnection,
+        waitingForChatAfter503: false, youtubeAutoBan: null,
         document: { getElementById: () => ({ setAttribute: (key, value) => { chatStatus[key] = value; } }) },
         youtubeApiMessageIds: new Map(), getYouTubeMessageKey: id => id, lastMessageTimeIds: new Set(),
         youtubeRecommendedInterval: 5000, lastSuccessfulPollTime: 0, currentStream: null, videoId: null,
