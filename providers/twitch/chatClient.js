@@ -427,7 +427,9 @@ export function createTwitchChatClient(options = {}) {
       ? 'bits'
       : normalizedType === 'action'
         ? 'action'
-        : normalizedType || 'message';
+        : !normalizedType || normalizedType === 'chat' || normalizedType === 'message'
+          ? 'message'
+          : normalizedType;
 
     const payload = {
       id: resolveMessageId(channelName, tags, event),

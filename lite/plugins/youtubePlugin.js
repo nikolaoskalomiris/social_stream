@@ -1398,8 +1398,14 @@ export class YoutubePlugin extends BasePlugin {
     if (!type || type === 'textmessageevent') {
       return null;
     }
-    if (type === 'superchatevent' || type === 'superstickerevent' || type === 'fanfundingevent') {
-      return null;
+    if (type === 'superchatevent') {
+      return 'superchat';
+    }
+    if (type === 'superstickerevent') {
+      return 'supersticker';
+    }
+    if (type === 'fanfundingevent') {
+      return 'fanfunding';
     }
     if (type === 'newsponsorevent') {
       return 'sponsorship';

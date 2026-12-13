@@ -406,24 +406,6 @@ const PLATFORM_LABEL_MAP = {
   slack: 'Slack'
 };
 
-const BADGE_FLAG_LABELS = {
-  moderator: 'Moderator',
-  mod: 'Moderator',
-  vip: 'VIP',
-  subscriber: 'Subscriber',
-  member: 'Channel member',
-  sponsor: 'Channel member',
-  founder: 'Founder',
-  broadcaster: 'Channel owner',
-  owner: 'Channel owner',
-  verified: 'Verified',
-  partner: 'Partner',
-  turbo: 'Turbo',
-  bits: 'Bits',
-  staff: 'Staff',
-  admin: 'Administrator'
-};
-
 const BADGE_ROLE_META = {
   owner: { label: 'Channel owner', symbol: '♛' },
   moderator: { label: 'Moderator', symbol: '◆' },
@@ -964,9 +946,12 @@ function renderActivity() {
     (elements.activityLog.scrollHeight - previousScrollTop - elements.activityLog.clientHeight <= 32);
   elements.activityLog.innerHTML = '';
 
-  const visibleEntries = activityEntries.filter(shouldDisplayEntry);
+  let visibleEntries = activityEntries.filter(shouldDisplayEntry);
   if (isActivityPopoutView) {
-    visibleEntries.reverse();
+    visibleEntries = visibleEntries
+      .map((entry, order) => ({ entry, order }))
+      .sort((a, b) => (a.entry.timestamp - b.entry.timestamp) || (b.order - a.order))
+      .map(({ entry }) => entry);
   }
 
   if (!visibleEntries.length) {
@@ -1292,7 +1277,10 @@ function buildChipRow(payload) {
   }
 
   if (payload.bits) {
-    chips.push({ className: 'activity-chip activity-chip--bits', label: `${payload.bits} bits` });
+    const bitsLabel = `${payload.bits} bits`;
+    if (!chips.some((chip) => chip.label === bitsLabel)) {
+      chips.push({ className: 'activity-chip activity-chip--bits', label: bitsLabel });
+    }
   }
 
   if (payload.membership) {
@@ -1374,6 +1362,10 @@ function formatEventLabel(value) {
     donation: 'Donation',
     bits: 'Cheer',
     cheer: 'Cheer',
+    superchat: 'Super Chat',
+    supersticker: 'Super Sticker',
+    fanfunding: 'Fan Funding',
+    action: 'Message',
     raid: 'Raid',
     host: 'Host',
     follow: 'Follow',

@@ -40,12 +40,19 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     'Twitch badge versions must resolve to official image URLs');
   assert.ok(youtubePluginSource.includes('isVerified: !!author.isVerified') && youtubePluginSource.includes("role: 'verified'"),
     'YouTube verified status must be retained and rendered as a semantic role');
-  assert.ok(appSource.includes("heading.textContent = 'SoR CHAT'") && appSource.includes('visibleEntries.reverse();'),
-    'The activity pop-out must present a chronological SoR CHAT view');
+  assert.ok(youtubePluginSource.includes("return 'superchat';") && youtubePluginSource.includes("return 'supersticker';"),
+    'YouTube Super Chats and Super Stickers must retain distinct event types');
+  assert.ok(twitchChatSource.includes("normalizedType === 'chat' || normalizedType === 'message'"),
+    'Ordinary Twitch messages must not render an unnecessary Chat event chip');
+  assert.ok(appSource.includes("heading.textContent = 'SoR CHAT'") && appSource.includes('a.entry.timestamp - b.entry.timestamp'),
+    'The SoR CHAT view must sort by source message timestamps');
   assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
     'Platform role badges must render before usernames');
   assert.ok(styleSource.includes('body.activity-popout .activity-item__message img') && styleSource.includes('font-size: 14px;'),
     'The SoR CHAT view must use compact message typography and inline emote sizing');
+  assert.ok(styleSource.includes('body.activity-popout .activity-item__name::after') &&
+    styleSource.includes('body.activity-popout .activity-item[data-event-type="action"] .activity-item__message'),
+    'Twitch chat names must use native colon punctuation and /me messages must be italic');
   assert.doesNotMatch(
     twitchPluginSource,
     /force_verify\s*:/,
