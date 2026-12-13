@@ -774,7 +774,7 @@ export class TwitchPlugin extends BasePlugin {
     return this.badgeCatalogPromise;
   }
 
-  async decorateTwitchBadges(payload) {
+  decorateTwitchBadges(payload) {
     if (!payload || (payload.platform || payload.type) !== 'twitch') return;
 
     const rawTags = payload.raw?.tags || payload.raw?.userstate || {};
@@ -797,11 +797,23 @@ export class TwitchPlugin extends BasePlugin {
       return;
     }
 
+    const channelId = this.channelUserId ? String(this.channelUserId) : '';
+    const hasChannelCatalog = this.badgeCatalog instanceof Map &&
+      this.badgeCatalogChannelId === channelId;
+    const catalog = hasChannelCatalog ? this.badgeCatalog : null;
+
+    // Badge artwork is optional presentation data. Refresh it in the background,
+    // but never make message publication wait for Twitch Helix.
+    if (!catalog || Date.now() >= this.badgeCatalogExpiresAt) {
+      this.ensureTwitchBadgeCatalog().catch((error) => {
+        this.debugLog('Twitch badge rendering data unavailable', { error: error?.message || error });
+      });
+    }
+
     const badgeInfo = payload.badgeInfo || rawTags['badge-info'] || {};
-    const catalog = await this.ensureTwitchBadgeCatalog();
     const resolvedBadges = [];
     entries.forEach(([setId, version]) => {
-      const resolved = catalog.get(`${setId}/${String(version)}`);
+      const resolved = catalog?.get(`${setId}/${String(version)}`);
       if (!resolved) return;
       const months = badgeInfo && typeof badgeInfo === 'object' ? badgeInfo[setId] : null;
       const title = months ? `${resolved.title} · ${months} months` : resolved.title;
@@ -824,7 +836,7 @@ export class TwitchPlugin extends BasePlugin {
 
     if ((payload.platform || payload.type) === 'twitch') {
       try {
-        await this.decorateTwitchBadges(payload);
+        this.decorateTwitchBadges(payload);
       } catch (error) {
         this.debugLog('Twitch badge rendering data unavailable', { error: error?.message || error });
       }

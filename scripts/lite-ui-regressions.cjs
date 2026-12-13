@@ -3,6 +3,27 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
+const MOCK_RELAY_HTML = `<!doctype html>
+<html><head><meta charset="utf-8"></head><body>
+<script>
+  const params = new URLSearchParams(location.search);
+  const room = params.get('room') || '';
+  const push = params.get('push') || '';
+  const relay = new BroadcastChannel('sor-stream-control-regression');
+  window.addEventListener('message', event => {
+    if (event.source !== window.parent) return;
+    const payload = event.data?.sendData?.overlayNinja;
+    if (!payload || !push) return;
+    relay.postMessage({ room: push, payload });
+  });
+  relay.addEventListener('message', event => {
+    const data = event.data;
+    if (!data || data.room !== room || !data.payload) return;
+    window.parent.postMessage({ overlayNinja: data.payload }, '*');
+  });
+</script>
+</body></html>`;
+
 (async () => {
   const twitchPluginSource = fs.readFileSync('lite/plugins/twitchPlugin.js', 'utf8');
   const youtubePluginSource = fs.readFileSync('lite/plugins/youtubePlugin.js', 'utf8');
@@ -41,6 +62,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     'Twitch must resolve official global and channel badge catalogues');
   assert.ok(twitchPluginSource.includes('image_url_2x') && twitchPluginSource.includes('decorateTwitchBadges(payload)'),
     'Twitch badge versions must resolve to official image URLs');
+  assert.doesNotMatch(twitchPluginSource, /async decorateTwitchBadges\\s*\\(/,
+    'Twitch badge decoration must not await the Helix catalogue');
+  assert.doesNotMatch(twitchPluginSource, /await this\\.decorateTwitchBadges\\(payload\\)/,
+    'Twitch message publication must not wait for badge artwork');
   assert.ok(youtubePluginSource.includes('isVerified: !!author.isVerified') && youtubePluginSource.includes("role: 'verified'"),
     'YouTube verified status must be retained and rendered as a semantic role');
   assert.ok(youtubePluginSource.includes("return 'superchat';") && youtubePluginSource.includes("return 'supersticker';"),
@@ -78,7 +103,16 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
     await context.route('**/*', route => {
-      if (route.request().url().startsWith('http://127.0.0.1:4249/')) return route.continue();
+      const requestUrl = route.request().url();
+      if (requestUrl.startsWith('http://127.0.0.1:4249/')) return route.continue();
+      if (requestUrl.startsWith('https://vdo.socialstream.ninja/')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' },
+          body: MOCK_RELAY_HTML
+        });
+      }
       return route.abort();
     });
     const page = await context.newPage();
@@ -193,6 +227,94 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     });
     assert.deepEqual(twitchJoinFlow, { afterSocketConnect: 'connecting', afterChannelJoin: 'connected' },
       'Twitch must show Connected only after the configured channel join succeeds');
+
+    const badgeDelivery = await page.evaluate(async () => {
+      const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
+      let published = false;
+      let releaseCatalog;
+      const plugin = new TwitchPlugin({
+        messenger: {
+          getSessionId: () => 'fixture',
+          send: () => { published = true; }
+        },
+        onActivity: () => {}
+      });
+      plugin.channelUserId = '123456';
+      plugin.badgeCatalog = null;
+      plugin.badgeCatalogChannelId = null;
+      plugin.badgeCatalogExpiresAt = 0;
+      plugin.ensureTwitchBadgeCatalog = () => new Promise(resolve => { releaseCatalog = resolve; });
+
+      const payload = {
+        id: 'badge-delay-fixture',
+        type: 'twitch',
+        platform: 'twitch',
+        event: 'message',
+        chatname: 'Badge Delay Viewer',
+        chatmessage: 'This message must not wait for badge artwork.',
+        rawMessage: 'This message must not wait for badge artwork.',
+        nameColor: '#9146FF',
+        badges: { moderator: '1' },
+        isModerator: true,
+        raw: { channel: '#stateofreason', tags: { badges: { moderator: '1' } } }
+      };
+      const publication = plugin.publishWithDecorations(payload, {
+        channel: 'stateofreason',
+        rawMessage: payload.rawMessage,
+        silent: true
+      });
+      const outcome = await Promise.race([
+        publication.then(() => 'published'),
+        new Promise(resolve => window.setTimeout(() => resolve('timed-out'), 120))
+      ]);
+      const result = {
+        outcome,
+        published,
+        semanticModeratorFlagPreserved: payload.isModerator === true,
+        noImageBadgeWhileCataloguePending: Array.isArray(payload.chatbadges) && payload.chatbadges.length === 0
+      };
+      releaseCatalog?.(new Map());
+      await publication;
+      return result;
+    });
+    assert.deepEqual(badgeDelivery, {
+      outcome: 'published',
+      published: true,
+      semanticModeratorFlagPreserved: true,
+      noImageBadgeWhileCataloguePending: true
+    }, 'Twitch messages must publish while the optional badge catalogue is still pending');
+
+    const cachedBadgeDecoration = await page.evaluate(async () => {
+      const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
+      const plugin = new TwitchPlugin({
+        messenger: { getSessionId: () => 'fixture', send: () => {} },
+        onActivity: () => {}
+      });
+      plugin.channelUserId = '123456';
+      plugin.badgeCatalogChannelId = '123456';
+      plugin.badgeCatalogExpiresAt = Date.now() + 60000;
+      plugin.badgeCatalog = new Map([['subscriber/12', {
+        setId: 'subscriber', version: '12', url: 'https://static-cdn.jtvnw.net/badges/v1/cached/2x', title: 'Subscriber'
+      }]]);
+      plugin.ensureTwitchBadgeCatalog = () => { throw new Error('A fresh channel catalogue should not be fetched'); };
+      const payload = {
+        type: 'twitch', platform: 'twitch',
+        badges: { subscriber: '12' },
+        badgeInfo: { subscriber: '8' },
+        raw: { tags: {} }
+      };
+      const result = plugin.decorateTwitchBadges(payload);
+      return {
+        returnedPromise: Boolean(result && typeof result.then === 'function'),
+        badges: payload.chatbadges
+      };
+    });
+    assert.equal(cachedBadgeDecoration.returnedPromise, false, 'Cached badge decoration must be synchronous');
+    assert.deepEqual(cachedBadgeDecoration.badges, [{
+      type: 'image', setId: 'subscriber', version: '12',
+      url: 'https://static-cdn.jtvnw.net/badges/v1/cached/2x',
+      alt: 'Subscriber · 8 months', title: 'Subscriber · 8 months'
+    }], 'Cached official badge artwork and subscriber tenure should remain intact');
 
     // Automatic YouTube discovery must not pulse the manual Connect button or
     // rewrite the existing "Waiting for broadcast" state on each interval.
@@ -322,6 +444,101 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await obs.locator('.source-card').nth(3).waitFor({ state: 'attached' });
     assert.equal(await obs.locator('#quick-start').isVisible(), false);
     assert.equal(await obs.locator('#session-test').isVisible(), true);
+
+    const relaySession = 'sor-two-dock-relay-regression';
+    const relayCapture = await context.newPage();
+    const relayChat = await context.newPage();
+    const relayOtherSession = await context.newPage();
+    const relayPageErrors = [];
+    for (const relayPage of [relayCapture, relayChat, relayOtherSession]) {
+      relayPage.on('pageerror', error => relayPageErrors.push(error.message));
+    }
+    await Promise.all([
+      relayCapture.goto(`http://127.0.0.1:4249/lite/index.html?view=dock&session=${relaySession}`),
+      relayChat.goto(`http://127.0.0.1:4249/lite/index.html?view=activity&session=${relaySession}`),
+      relayOtherSession.goto('http://127.0.0.1:4249/lite/index.html?view=activity&session=sor-isolated-relay-regression')
+    ]);
+    const waitForRelayReady = relayPage => relayPage.waitForFunction(() =>
+      document.getElementById('session-indicator')?.title === 'Relay page loaded; check your overlay to confirm delivery'
+    );
+    await Promise.all([waitForRelayReady(relayCapture), waitForRelayReady(relayChat), waitForRelayReady(relayOtherSession)]);
+    assert.equal(await relayCapture.locator('#session-test').isVisible(), true);
+    assert.equal(await relayChat.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
+    assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
+
+    await relayCapture.locator('#session-test').click();
+    await relayChat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
+    assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 1,
+      'A Capture test message must arrive once in the separate SoR CHAT dock');
+    await relayChat.waitForTimeout(120);
+    assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 1,
+      'The Capture-to-CHAT relay must not duplicate a single test message');
+    assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0,
+      'A dock listening on a different session must not receive the message');
+
+    const captureRelayFrame = relayCapture.frames().find(frame =>
+      frame.url().startsWith('https://vdo.socialstream.ninja/')
+    );
+    assert.ok(captureRelayFrame, 'The Capture dock must have its relay iframe loaded');
+    const twitchActionFixture = {
+      id: 'relay-twitch-action-fixture',
+      type: 'twitch',
+      platform: 'twitch',
+      event: 'action',
+      chatname: 'Twitch Action Viewer',
+      chatmessage: 'waves hello',
+      nameColor: '#9146FF',
+      isModerator: true,
+      badges: { moderator: '1' },
+      chatbadges: [{
+        type: 'image', setId: 'moderator', version: '1',
+        url: 'https://static-cdn.jtvnw.net/badges/v1/test/2',
+        alt: 'Moderator', title: 'Moderator'
+      }],
+      timestamp: Date.now(),
+      raw: { tags: { badges: { moderator: '1' } } }
+    };
+    await captureRelayFrame.evaluate(({ payload, channelName }) => new Promise(resolve => {
+      const params = new URLSearchParams(location.search);
+      const relay = new BroadcastChannel(channelName);
+      relay.postMessage({ room: params.get('push'), payload });
+      window.setTimeout(() => { relay.close(); resolve(true); }, 40);
+    }), { payload: twitchActionFixture, channelName: 'sor-stream-control-regression' });
+    const twitchAction = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="action"]');
+    await twitchAction.waitFor({ state: 'attached' });
+    assert.equal(await twitchAction.locator('.activity-item__name').textContent(), 'Twitch Action Viewer');
+    assert.equal(await twitchAction.locator('.activity-item__name').evaluate(el => getComputedStyle(el).color), 'rgb(145, 70, 255)');
+    assert.equal(await twitchAction.locator('.activity-item__badge').count(), 1,
+      'Official Twitch badge artwork should render as an image badge');
+    assert.equal(await twitchAction.locator('.activity-item__message').textContent(), 'waves hello');
+    assert.equal(await twitchAction.locator('.activity-item__message').evaluate(el => getComputedStyle(el).fontStyle), 'italic',
+      'Twitch /me action messages should render in italics');
+
+    const youtubeFixture = {
+      id: 'relay-youtube-superchat-fixture',
+      type: 'youtube',
+      platform: 'youtube',
+      event: 'superchat',
+      chatname: 'Verified YouTube Member',
+      chatmessage: 'Thanks for the stream!',
+      isVerified: true,
+      isMember: true,
+      timestamp: Date.now() + 1
+    };
+    await captureRelayFrame.evaluate(({ payload, channelName }) => new Promise(resolve => {
+      const params = new URLSearchParams(location.search);
+      const relay = new BroadcastChannel(channelName);
+      relay.postMessage({ room: params.get('push'), payload });
+      window.setTimeout(() => { relay.close(); resolve(true); }, 40);
+    }), { payload: youtubeFixture, channelName: 'sor-stream-control-regression' });
+    const youtubeSuperchat = relayChat.locator('.activity-item[data-platform="youtube"][data-event-type="superchat"]');
+    await youtubeSuperchat.waitFor({ state: 'attached' });
+    assert.equal(await youtubeSuperchat.locator('.activity-item__name').textContent(), 'Verified YouTube Member');
+    assert.equal(await youtubeSuperchat.locator('.activity-item__badge-role--verified').count(), 1);
+    assert.equal(await youtubeSuperchat.locator('.activity-item__badge-role--member').count(), 1);
+    assert.ok((await youtubeSuperchat.locator('.activity-item__chips').textContent()).includes('Super Chat'));
+    assert.deepEqual(relayPageErrors, [], 'Both OBS dock views must process relay messages without page errors');
     assert.deepEqual(errors, []);
     console.log('Lite UI: onboarding, session save, URL options, clipboard fallback, reconnect, mobile, guide, popout and OBS layout pass');
   } finally {
