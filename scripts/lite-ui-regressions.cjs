@@ -108,6 +108,96 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       return results;
     });
     for (const result of reconnect) assert.deepEqual(result, { signedOutHidden: true, reconnectVisible: true, attempts: 1, connected: true });
+
+    // Automatic YouTube discovery must not pulse the manual Connect button or
+    // rewrite the existing "Waiting for broadcast" state on each interval.
+    const discoveryUi = await page.evaluate(async () => {
+      const { YoutubePlugin } = await import('/lite/plugins/youtubePlugin.js');
+      const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
+      const messenger = { getSessionId: () => 'fixture' };
+      const youtubeStates = [];
+      const youtubeHost = document.createElement('div');
+      document.body.append(youtubeHost);
+      const youtube = new YoutubePlugin({
+        messenger,
+        onStatus: ({ state }) => youtubeStates.push(state)
+      });
+      youtube.mount(youtubeHost);
+      youtube.token = { accessToken: 'fixture', expiresAt: Date.now() + 60000 };
+      youtube.refreshStatus();
+      youtube.broadcastDiscoveryIntervalMs = 15;
+      let discoveryAttempts = 0;
+      youtube.resolveLiveChatId = async () => {
+        discoveryAttempts += 1;
+        return null;
+      };
+      youtube.setState('waiting', { message: 'Waiting for an active YouTube broadcast.' });
+
+      const connectDisabledMutations = [];
+      const statusMutations = [];
+      const connectObserver = new MutationObserver(records => {
+        connectDisabledMutations.push(...records.map(record => record.attributeName));
+      });
+      const statusObserver = new MutationObserver(records => {
+        statusMutations.push(...records.map(record => record.type));
+      });
+      connectObserver.observe(youtube.connectBtn, { attributes: true, attributeFilter: ['disabled'] });
+      statusObserver.observe(youtube.statusNode, { childList: true, characterData: true, subtree: true });
+
+      const twitchHost = document.createElement('div');
+      document.body.append(twitchHost);
+      const twitch = new TwitchPlugin({ messenger });
+      twitch.mount(twitchHost);
+      twitch.token = { accessToken: 'fixture', expiresAt: Date.now() + 60000 };
+      twitch.refreshStatus();
+      const twitchBefore = {
+        state: twitch.state,
+        status: twitch.statusNode.textContent,
+        connectDisabled: twitch.connectBtn.disabled,
+        connectHidden: twitch.connectBtn.hidden
+      };
+
+      try {
+        youtube.scheduleBroadcastDiscovery();
+        await new Promise(resolve => window.setTimeout(resolve, 110));
+        await Promise.resolve();
+      } finally {
+        youtube.stopBroadcastDiscovery();
+        connectObserver.disconnect();
+        statusObserver.disconnect();
+      }
+
+      const twitchAfter = {
+        state: twitch.state,
+        status: twitch.statusNode.textContent,
+        connectDisabled: twitch.connectBtn.disabled,
+        connectHidden: twitch.connectBtn.hidden
+      };
+      const result = {
+        discoveryAttempts,
+        youtubeStates,
+        youtubeState: youtube.state,
+        youtubeStatus: youtube.statusNode.textContent,
+        youtubeConnectDisabled: youtube.connectBtn.disabled,
+        youtubeConnectHidden: youtube.connectBtn.hidden,
+        connectDisabledMutations,
+        statusMutations,
+        twitchBefore,
+        twitchAfter
+      };
+      youtubeHost.remove();
+      twitchHost.remove();
+      return result;
+    });
+    assert.ok(discoveryUi.discoveryAttempts >= 2, 'Automatic discovery must retry at the configured interval');
+    assert.deepEqual(discoveryUi.youtubeStates, ['waiting'], 'Background checks must not enter connecting or repeatedly reset waiting');
+    assert.equal(discoveryUi.youtubeState, 'waiting');
+    assert.equal(discoveryUi.youtubeStatus, 'Waiting for broadcast');
+    assert.equal(discoveryUi.youtubeConnectDisabled, false, 'Manual Connect must remain enabled during discovery');
+    assert.equal(discoveryUi.youtubeConnectHidden, false);
+    assert.deepEqual(discoveryUi.connectDisabledMutations, [], 'Background discovery must not toggle the manual Connect button');
+    assert.deepEqual(discoveryUi.statusMutations, [], 'The Waiting for broadcast status must not be rewritten on each check');
+    assert.deepEqual(discoveryUi.twitchAfter, discoveryUi.twitchBefore, 'YouTube discovery must not alter Twitch controls or status');
     fs.mkdirSync('artifacts/lite-review', { recursive: true });
     await page.screenshot({ path: 'artifacts/lite-review/desktop.png', fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
