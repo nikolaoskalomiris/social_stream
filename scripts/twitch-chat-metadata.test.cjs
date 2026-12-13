@@ -171,6 +171,53 @@ async function run() {
     'Automatic reconnect must replace an expired token with the refreshed token');
   reconnectChat.destroy();
 
+  // A manual retry can reuse the same TwitchPlugin chat client after the
+  // initial Connect attempt has been superseded. Its token provider must remain
+  // valid for that client so a later network reconnect can still refresh auth.
+  const reconnectPlugin = Object.create(TwitchPlugin.prototype);
+  reconnectPlugin.connectionAttempt = 31;
+  reconnectPlugin.chatClient = null;
+  reconnectPlugin.chatClientOffHandlers = [];
+  reconnectPlugin.token = { accessToken: 'initial-token' };
+  reconnectPlugin.identity = { login: 'sorbot' };
+  reconnectPlugin.state = 'idle';
+  reconnectPlugin.debugLog = () => {};
+  reconnectPlugin.log = () => {};
+  reconnectPlugin.setState = function setState(next) { this.state = next; };
+  let localRefreshCalls = 0;
+  reconnectPlugin.ensureLocalAccessToken = async ({ isCurrent }) => {
+    localRefreshCalls++;
+    assert.equal(isCurrent(), true, 'A reused active chat client must retain its token provider');
+    reconnectPlugin.token = { accessToken: 'fresh-token' };
+    reconnectPlugin.identity = { login: 'sorbot' };
+    return true;
+  };
+  const pluginReconnectTokens = [];
+  const pluginReconnectClients = [];
+  const pluginChat = reconnectPlugin.ensureChatClient();
+  const pluginClientFactory = async ({ token }) => {
+    pluginReconnectTokens.push(token);
+    const client = makeReconnectClient();
+    pluginReconnectClients.push(client);
+    return client;
+  };
+  await pluginChat.connect({
+    channel: 'StateOfReason',
+    credentials: {
+      token: 'initial-token',
+      identity: { login: 'sorbot' }
+    },
+    clientFactory: pluginClientFactory
+  });
+  await pluginChat.disconnect();
+  reconnectPlugin.connectionAttempt++;
+  await pluginChat.connect();
+  assert.equal(localRefreshCalls, 1,
+    'A manual retry must not invalidate future automatic token refresh for the reused chat client');
+  assert.deepEqual(pluginReconnectTokens, ['initial-token', 'fresh-token'],
+    'A reused plugin chat client must supply the fresh local OAuth token on reconnect');
+  pluginChat.destroy();
+
   // A token response which arrives after disconnect must not restore the signed-out token.
   const originalFetch = globalThis.fetch;
   try {

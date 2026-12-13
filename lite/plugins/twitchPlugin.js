@@ -445,11 +445,12 @@ export class TwitchPlugin extends BasePlugin {
 
   ensureChatClient() {
     if (!this.chatClient) {
-      const connectionAttempt = this.connectionAttempt;
-      this.chatClient = createTwitchChatClient({
+      const chatClient = createTwitchChatClient({
         logger: this,
         tokenProvider: async () => {
-          const isCurrent = () => connectionAttempt === this.connectionAttempt;
+          // Keep the refresh callback valid for this client's lifetime, not a
+          // single manual Connect attempt. Manual retries may reuse this client.
+          const isCurrent = () => this.chatClient === chatClient;
           const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
           if (!tokenReady || !isCurrent()) return null;
           return {
@@ -462,6 +463,7 @@ export class TwitchPlugin extends BasePlugin {
           avatarUrl
         }
       });
+      this.chatClient = chatClient;
       this.chatClientOffHandlers = [];
     }
 

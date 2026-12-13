@@ -91,11 +91,13 @@ const MOCK_RELAY_HTML = `<!doctype html>
   assert.ok(twitchPluginSource.includes('meta?.joined !== true') && twitchPluginSource.includes("this.log('Joined Twitch chat.'"),
     'Twitch must not show Connected until the channel join is confirmed');
   assert.ok(
+    twitchPluginSource.includes('const chatClient = createTwitchChatClient({') &&
     twitchPluginSource.includes('tokenProvider: async () => {') &&
-    twitchPluginSource.includes('const isCurrent = () => connectionAttempt === this.connectionAttempt;') &&
+    twitchPluginSource.includes('const isCurrent = () => this.chatClient === chatClient;') &&
     twitchPluginSource.includes('const tokenReady = await this.ensureLocalAccessToken({ isCurrent });') &&
-    twitchPluginSource.includes('if (!tokenReady || !isCurrent()) return null;'),
-    'Automatic Twitch IRC reconnects must obtain current local OAuth credentials without reviving a cancelled connection'
+    twitchPluginSource.includes('if (!tokenReady || !isCurrent()) return null;') &&
+    twitchPluginSource.includes('this.chatClient = chatClient;'),
+    'Twitch automatic reconnects must refresh credentials for the active chat-client lifetime and cancel destroyed clients'
   );
   assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
     'Platform role badges must render before usernames');
