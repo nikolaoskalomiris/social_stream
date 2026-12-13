@@ -388,3 +388,7 @@ google-oauth-client.json
 youtube-token.json
 client_secret*.json
 .env.local
+
+# SoR local OAuth credentials and token stores
+twitch-oauth-client.json
+twitch-token.json
