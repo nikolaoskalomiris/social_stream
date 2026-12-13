@@ -232,6 +232,7 @@ async function run() {
     type: 'twitch',
     chatname: 'Fixture Viewer',
     chatmessage: 'Hello',
+    previewText: 'Hello',
     textonly: false,
     raw: { tags: {} }
   }, { channel: 'stateofreason' });
