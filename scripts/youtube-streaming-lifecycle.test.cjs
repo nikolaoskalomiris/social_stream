@@ -31,7 +31,7 @@ test('YouTube Streaming API obtains fresh local credentials on automatic retry',
     authorizationHeaders.push(init.headers.Authorization);
 
     if (fetchCalls === 1) {
-      return { ok: false, status: 401, statusText: 'Unauthorized' };
+      return { ok: false, status: 503, statusText: 'Service Unavailable' };
     }
 
     return new Promise((_resolve, reject) => {
@@ -65,8 +65,8 @@ test('YouTube Streaming API obtains fresh local credentials on automatic retry',
     'An automatic stream retry must ask the provider for current local credentials');
   assert.deepEqual(authorizationHeaders, ['Bearer token-1', 'Bearer token-2'],
     'The replacement stream request must use the refreshed token');
-  assert.deepEqual(providerRefreshFlags, [false, true],
-    'A 401 retry must explicitly request a token refresh from the provider');
+  assert.deepEqual(providerRefreshFlags, [false, false],
+    'A normal network retry must reload credentials without forcing an OAuth refresh');
 
   client.stop();
 });
@@ -126,9 +126,10 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
   plugin.state = 'connected';
   let refreshRequested = false;
-  plugin.ensureLocalAccessToken = async ({ isCurrent, forceRefresh }) => {
+  const requestedRefreshModes = [];
+  plugin.ensureLocalAccessToken = async ({ isCurrent, forceRefresh, refreshFromServer }) => {
     assert.equal(isCurrent(), true, 'A current stream attempt may obtain local credentials');
-    refreshRequested = Boolean(forceRefresh);
+    requestedRefreshModes.push({ forceRefresh: Boolean(forceRefresh), refreshFromServer: Boolean(refreshFromServer) });
     plugin.token = { accessToken: 'fresh-local-token' };
     return true;
   };
@@ -138,9 +139,14 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   assert.equal(Object.prototype.hasOwnProperty.call(startOptions, 'token'), false,
     'The stream client must use the local token provider instead of pinning a possibly stale start token');
 
-  const token = await streamOptions.tokenProvider({ forceRefresh: true });
+  const token = await streamOptions.tokenProvider({ refreshCredentials: true });
   assert.equal(token.accessToken, 'fresh-local-token');
-  assert.equal(refreshRequested, true, 'The adapter must pass forced refresh requests to the local OAuth helper');
+  const forcedToken = await streamOptions.tokenProvider({ forceRefresh: true });
+  assert.equal(forcedToken.accessToken, 'fresh-local-token');
+  assert.deepEqual(requestedRefreshModes, [
+    { forceRefresh: false, refreshFromServer: true },
+    { forceRefresh: true, refreshFromServer: false }
+  ], 'The adapter must distinguish a local-session recheck from a forced OAuth refresh');
 
   handlers.get('status')({ status: 'running', meta: {} });
   let isCurrentDuringRender = null;
@@ -161,6 +167,42 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   await pendingMessage;
   assert.equal(plugin.nextPageToken, null,
     'The previous stream attempt must not update state after its message work becomes stale');
+});
+
+
+test('YouTube Streaming API forces one local token refresh after a 401', async () => {
+  const source = read('providers/youtube/liveChat.js');
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const { createYouTubeLiveChat } = await import(moduleUrl);
+  let tokenProviderCalls = 0;
+  let fetchCalls = 0;
+  const refreshFlags = [];
+  const authorizationHeaders = [];
+  const client = createYouTubeLiveChat({
+    mode: 'stream',
+    retry: { minDelayMs: 5, maxDelayMs: 5, factor: 1 },
+    streaming: { endpoint: 'https://example.invalid/live-chat', reconnectDelayMs: 5 },
+    tokenProvider: async ({ forceRefresh = false } = {}) => {
+      refreshFlags.push(Boolean(forceRefresh));
+      return { accessToken: `token-${++tokenProviderCalls}` };
+    },
+    fetchImplementation: async (_url, init) => {
+      fetchCalls++;
+      authorizationHeaders.push(init.headers.Authorization);
+      if (fetchCalls === 1) return { ok: false, status: 401, statusText: 'Unauthorized' };
+      return new Promise((_resolve, reject) => {
+        const abort = () => reject(Object.assign(new Error('Fixture stream aborted'), { name: 'AbortError' }));
+        if (init.signal.aborted) abort();
+        else init.signal.addEventListener('abort', abort, { once: true });
+      });
+    },
+    abortControllerFactory: () => new AbortController()
+  });
+  await client.start({ chatId: 'fixture-chat' });
+  await waitFor(() => fetchCalls === 2);
+  assert.deepEqual(refreshFlags, [false, true]);
+  assert.deepEqual(authorizationHeaders, ['Bearer token-1', 'Bearer token-2']);
+  client.stop();
 });
 
 test('YouTube Streaming API stops after one rejected forced-refresh token', async () => {

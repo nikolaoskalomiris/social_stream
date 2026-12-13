@@ -73,14 +73,22 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     const client = createYouTubeLiveChat({
       mode: 'stream',
       logger: createLogger(this),
-      tokenProvider: async ({ forceRefresh = false, isCurrent: isCoreCurrent = null } = {}) => {
+      tokenProvider: async ({
+        forceRefresh = false,
+        refreshCredentials = false,
+        isCurrent: isCoreCurrent = null
+      } = {}) => {
         const streamGeneration = this.streamDeliveryGeneration;
         const isCurrent = () =>
           streamGeneration === this.streamDeliveryGeneration &&
           this.state === 'connected' &&
           this.streamClient === client &&
           (typeof isCoreCurrent !== 'function' || isCoreCurrent());
-        const tokenReady = await this.ensureLocalAccessToken({ isCurrent, forceRefresh });
+        const tokenReady = await this.ensureLocalAccessToken({
+          isCurrent,
+          forceRefresh,
+          refreshFromServer: refreshCredentials
+        });
         if (!tokenReady || !isCurrent()) return null;
         return this.token;
       },

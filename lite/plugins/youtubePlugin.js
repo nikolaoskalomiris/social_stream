@@ -681,6 +681,7 @@ export class YoutubePlugin extends BasePlugin {
 
     if (
       !options.forceRefresh &&
+      !options.refreshFromServer &&
       this.token?.authSource === LOCAL_TOKEN_SOURCE &&
       !this.isTokenExpired() &&
       Number(this.token.expiresAt) > Date.now() + 60_000

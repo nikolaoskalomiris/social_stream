@@ -167,9 +167,14 @@ export function createYouTubeLiveChat(options = {}) {
     });
     state.manualStop = false;
     const forceRefreshToken = Boolean(startOptions.forceRefreshToken);
-    if (!forceRefreshToken) state.tokenRefreshAttempted = false;
+    const refreshCredentials = Boolean(startOptions.refreshCredentials);
+    if (!forceRefreshToken && !refreshCredentials) state.tokenRefreshAttempted = false;
     const generation = ++state.generation;
-    const { forceRefreshToken: _forceRefreshToken, ...persistentStartOptions } = startOptions;
+    const {
+      forceRefreshToken: _forceRefreshToken,
+      refreshCredentials: _refreshCredentials,
+      ...persistentStartOptions
+    } = startOptions;
     state.lastStartOptions = persistentStartOptions;
     updateStatus(STATUS.STARTING, { mode: state.mode });
     try {
@@ -263,14 +268,15 @@ export function createYouTubeLiveChat(options = {}) {
 
   async function ensureToken(startOptions = {}, generation = state.generation) {
     const forceRefreshToken = Boolean(startOptions.forceRefreshToken);
+    const refreshCredentials = Boolean(startOptions.refreshCredentials);
     const startToken = normalizeToken(startOptions.token);
-    if (startToken && !forceRefreshToken) {
+    if (startToken && !forceRefreshToken && !refreshCredentials) {
       state.token = startToken;
       logDebug('Access token supplied via start options');
       return;
     }
 
-    if (state.token && state.token.accessToken && !forceRefreshToken) {
+    if (state.token && state.token.accessToken && !forceRefreshToken && !refreshCredentials) {
       logDebug('Reusing cached access token');
       return;
     }
@@ -280,6 +286,7 @@ export function createYouTubeLiveChat(options = {}) {
       try {
         providedToken = await opts.tokenProvider({
           forceRefresh: forceRefreshToken,
+          refreshCredentials,
           isCurrent: () => generation === state.generation
         });
       } catch (error) {
@@ -561,7 +568,9 @@ export function createYouTubeLiveChat(options = {}) {
     emitter.emit(EVENTS.ERROR, error);
     updateStatus(STATUS.ERROR, { error });
     if (!state.manualStop) {
-      scheduleRetry(tokenExpired ? { immediate: true, reset: true } : {});
+      scheduleRetry(tokenExpired
+        ? { immediate: true, reset: true, forceRefreshToken: true }
+        : {});
     }
     logDebug('Streaming error occurred', {
       message: error?.message,
@@ -777,7 +786,12 @@ export function createYouTubeLiveChat(options = {}) {
       // Refresh credentials through the provider before retrying. The provider
       // can reuse a still-valid local token or refresh one nearing expiry.
       updateStatus(STATUS.IDLE, { mode: state.mode, attempt, retry: true });
-      start({ ...(state.lastStartOptions || {}), forceRefreshToken: true }).catch((err) => {
+      const retryOptions = {
+        ...(state.lastStartOptions || {}),
+        refreshCredentials: true
+      };
+      if (options.forceRefreshToken) retryOptions.forceRefreshToken = true;
+      start(retryOptions).catch((err) => {
         if (state.manualStop) return;
         logDebug('Retry failed', err);
         handleStreamError(err);
