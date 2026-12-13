@@ -120,10 +120,35 @@ const MOCK_RELAY_HTML = `<!doctype html>
       }
       return route.abort();
     });
+    const mockRelayTrace = [];
+    await context.exposeBinding('__sorMockRelayPublish', async (source, packet) => {
+      if (!packet || typeof packet.room !== 'string' || !packet.room || !packet.payload) return;
+      const recipients = context.pages().filter(targetPage => {
+        if (targetPage === source.page || targetPage.isClosed()) return false;
+        try {
+          const targetUrl = new URL(targetPage.url());
+          return targetUrl.origin === 'http://127.0.0.1:4249' &&
+            targetUrl.searchParams.get('session') === packet.room;
+        } catch (_) {
+          return false;
+        }
+      });
+      mockRelayTrace.push({
+        room: packet.room,
+        source: source.page.url(),
+        recipients: recipients.map(targetPage => targetPage.url()),
+        payloadId: packet.payload.id || null
+      });
+      await Promise.all(recipients.map(targetPage => targetPage.evaluate(payload => {
+        const frame = document.getElementById('dock-relay');
+        if (!frame?.contentWindow) return false;
+        frame.contentWindow.postMessage({ __sorMockRelayDeliver: payload }, '*');
+        return true;
+      }, packet.payload)));
+    });
     await context.addInitScript(() => {
       if (window.top !== window) return;
       const sessionId = new URLSearchParams(window.location.search).get('session') || '';
-      const relay = new BroadcastChannel('sor-stream-control-regression');
       window.addEventListener('message', event => {
         const frame = document.getElementById('dock-relay');
         const packet = event.data;
@@ -133,14 +158,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
           packet.room !== sessionId ||
           !packet.payload
         ) return;
-        relay.postMessage({ room: packet.room, payload: packet.payload });
-      });
-      relay.addEventListener('message', event => {
-        const packet = event.data;
-        if (!packet || packet.room !== sessionId || !packet.payload) return;
-        document.getElementById('dock-relay')?.contentWindow?.postMessage({
-          __sorMockRelayDeliver: packet.payload
-        }, '*');
+        window.__sorMockRelayPublish(packet).catch(error => {
+          console.error('[SoR regression relay]', error);
+        });
       });
     });
     const page = await context.newPage();
@@ -496,7 +516,16 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 
     await relayCapture.locator('#session-test').click();
-    await relayChat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
+    try {
+      await relayChat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
+    } catch (error) {
+      const dockState = await Promise.all([relayCapture, relayChat, relayOtherSession].map(async dockPage => ({
+        url: dockPage.url(),
+        relayFrameLoaded: await dockPage.evaluate(() => Boolean(document.getElementById('dock-relay')?.contentWindow)),
+        activityCount: await dockPage.locator('#activity-log .activity-item').count().catch(() => -1)
+      })));
+      throw new Error(`${error.message}\nMock relay trace: ${JSON.stringify(mockRelayTrace)}\nDock state: ${JSON.stringify(dockState)}`);
+    }
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 1,
       'A Capture test message must arrive once in the separate SoR CHAT dock');
     await relayChat.waitForTimeout(120);
