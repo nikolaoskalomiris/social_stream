@@ -57,7 +57,30 @@ The helper binds to loopback only, serves the Lite files, handles the Google cal
 
 The local YouTube integration requests only `youtube.readonly`. This is sufficient for the read-only broadcast discovery, video details, live-chat, and recent-subscriber endpoints used by SoR; it does not call `members.list`, so it does not request the separate `youtube.channel-memberships.creator` scope. YouTube Data API usage is quota-based, not billed per request; the documented default is 10,000 quota units per day for most endpoints. An OAuth consent screen left in External **Testing** mode issues refresh tokens that expire after seven days for these YouTube scopes, so testing mode requires periodic reauthorization. Production publishing may trigger Google's verification requirements for sensitive scopes.
 
-Twitch OAuth is separate from YouTube. For this local SoR deployment, register your own regular Twitch Developer Application (not a Twitch Extension), add the exact OAuth Redirect URL shown in **Twitch → Options** (normally `http://localhost:8080/lite/index.html`), then paste that application's **Client ID** into **Twitch → Options → Twitch Client ID**. The local integration uses Twitch's implicit grant, so it needs the Client ID but does not use a client secret; do not generate or paste a secret into SoR. Each application must use its own registered Client ID and redirect URI.
+Twitch OAuth is separate from YouTube and uses Twitch's Authorization Code Grant through the local SoR helper. Authorization remains inside the existing OBS SoR Capture dock: the dock navigates to Twitch, Twitch returns the authorization code to the local callback, and the same dock is redirected back to SoR. No external desktop browser is launched.
+
+1. In the Twitch Developer Console, open your existing regular Twitch application (not a Twitch Extension). Configure it as a **Confidential** client and create a Client Secret.
+2. Add this exact OAuth Redirect URL to the application:
+
+   `http://localhost:8080/api/twitch/callback`
+
+3. Create `~/.config/sor-stream-control/twitch-oauth-client.json` outside the repository with your own Client ID and Client Secret:
+
+   ```json
+   {
+     "client_id": "YOUR_TWITCH_CLIENT_ID",
+     "client_secret": "YOUR_TWITCH_CLIENT_SECRET"
+   }
+   ```
+
+4. Restrict the directory and file to your Linux user:
+
+   ```bash
+   chmod 700 ~/.config/sor-stream-control
+   chmod 600 ~/.config/sor-stream-control/twitch-oauth-client.json
+   ```
+
+The local helper exchanges authorization codes and refreshes access tokens. The Client Secret and refresh token remain on the Streaming PC in the private configuration directory; the browser receives only the short-lived access token needed by the Twitch chat client. The Twitch Client ID shown in **Twitch → Options** is read from this local configuration. Never commit the configuration file or token file to Git.
 
 ## SoR broadcast discovery and quota notes
 
@@ -69,7 +92,7 @@ The default discovery interval is 5 seconds. Available options are 2, 3, 5, 10, 
 
 - The iframe bridge supplies overlay transport. An iframe load or a local Activity entry is not an acknowledgement from the destination overlay; verify delivery with a test message in the overlay itself.
 - The Twitch integration defaults to the authenticated channel unless a custom channel name is provided.
-- YouTube refresh tokens are handled by the local SoR auth helper and remain stored server-side in `~/.config/sor-stream-control/`; Twitch still requires reauthorization once its implicit-flow access token expires.
+- YouTube and Twitch refresh tokens are handled by the local SoR auth helper and remain stored server-side in `~/.config/sor-stream-control/`.
 - Kick depends on public metadata endpoints or the Social Stream Kick bridge cache to resolve chatroom IDs, so some channels may still need manual advanced overrides.
 
 ### TikTok LIVE via proxy
@@ -124,7 +147,7 @@ shared/
 
 ## Local validation
 
-Run `node scripts/sor-local-server-regressions.cjs` to validate the local static server and the unauthenticated OAuth-helper responses without contacting Google.
+Run `node scripts/sor-local-server-regressions.cjs` to validate local static hosting, YouTube PKCE setup, Twitch authorization-code URL generation, local credential isolation, loopback restrictions and private-file blocking. These checks do not contact Google or Twitch token endpoints.
 
 Run `node scripts/lite-obs-modes-regressions.cjs` for the standalone capture path, reload behavior, OAuth view restoration, and dock configuration. These are browser fixtures, not a live OBS authentication certification.
 
