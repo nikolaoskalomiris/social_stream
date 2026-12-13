@@ -10,6 +10,7 @@ assert.ok(bundledTmiSource.includes('this.emits(["action", "message"]'), 'Bundle
 async function run() {
   const { createTwitchChatClient, TWITCH_CHAT_EVENTS } =
     await import('../providers/twitch/chatClient.js');
+  const { TwitchPlugin } = await import('../lite/plugins/twitchPlugin.js');
 
   const handlers = new Map();
   const fakeTmiClient = {
@@ -170,7 +171,79 @@ async function run() {
     'Automatic reconnect must replace an expired token with the refreshed token');
   reconnectChat.destroy();
 
-  console.log('Twitch chat metadata and reconnect: display names, name colours, badge versions, role flags and refreshed reconnect credentials pass');
+  // A token response which arrives after disconnect must not restore the signed-out token.
+  const originalFetch = globalThis.fetch;
+  try {
+    let finishTokenRequest;
+    let tokenIsCurrent = true;
+    let tokenApplications = 0;
+    const tokenPlugin = Object.create(TwitchPlugin.prototype);
+    tokenPlugin.token = null;
+    tokenPlugin.clientIdInput = null;
+    tokenPlugin.applyLocalTokenResponse = () => { tokenApplications++; };
+    globalThis.fetch = () => new Promise(resolve => { finishTokenRequest = resolve; });
+
+    const pendingToken = tokenPlugin.ensureLocalAccessToken({
+      isCurrent: () => tokenIsCurrent
+    });
+    await Promise.resolve();
+    assert.equal(typeof finishTokenRequest, 'function', 'The fixture should start a local token request');
+    tokenIsCurrent = false;
+    finishTokenRequest({
+      ok: true,
+      json: async () => ({
+        authenticated: true,
+        access_token: 'late-token',
+        expires_at: Date.now() + 3600000,
+        client_id: 'fixture-client'
+      })
+    });
+    assert.equal(await pendingToken, false);
+    assert.equal(tokenApplications, 0, 'A stale Twitch token response must not update plugin credentials');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  // An old message may still be rendering emotes when the operator disconnects
+  // and reconnects. Its completion must not leak into the replacement session.
+  let finishEmoteRender;
+  let emoteRenderStarted = false;
+  const emoteRender = new Promise(resolve => { finishEmoteRender = resolve; });
+  const publishedAfterReconnect = [];
+  const plugin = Object.create(TwitchPlugin.prototype);
+  plugin.state = 'connected';
+  plugin.connectionAttempt = 12;
+  plugin.decorateTwitchBadges = () => {};
+  plugin.buildEmoteContext = () => ({ platform: 'twitch' });
+  plugin.emotes = {
+    render: async () => {
+      emoteRenderStarted = true;
+      return emoteRender;
+    }
+  };
+  plugin.formatChatPreview = () => 'Fixture Viewer: Hello';
+  plugin.publish = payload => publishedAfterReconnect.push(payload);
+  plugin.debugLog = () => {};
+
+  const pendingMessage = plugin.publishWithDecorations({
+    id: 'old-twitch-message',
+    platform: 'twitch',
+    type: 'twitch',
+    chatname: 'Fixture Viewer',
+    chatmessage: 'Hello',
+    textonly: false,
+    raw: { tags: {} }
+  }, { channel: 'stateofreason' });
+  await Promise.resolve();
+  assert.equal(emoteRenderStarted, true, 'The fixture should pause during asynchronous Twitch emote rendering');
+  plugin.connectionAttempt++;
+  plugin.state = 'connected';
+  finishEmoteRender('Hello');
+  await pendingMessage;
+  assert.equal(publishedAfterReconnect.length, 0,
+    'A Twitch message from the previous connection must not be published after reconnect');
+
+  console.log('Twitch chat metadata and reconnect: display names, name colours, badge versions, role flags, refreshed reconnect credentials and stale-event cancellation pass');
 }
 
 run().catch((error) => {

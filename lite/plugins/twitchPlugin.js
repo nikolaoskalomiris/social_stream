@@ -320,7 +320,10 @@ export class TwitchPlugin extends BasePlugin {
     return tokenData;
   }
 
-  async ensureLocalAccessToken() {
+  async ensureLocalAccessToken(options = {}) {
+    const isCurrent = typeof options?.isCurrent === 'function' ? options.isCurrent : () => true;
+    if (!isCurrent()) return false;
+
     if (
       this.token?.authSource === LOCAL_TOKEN_SOURCE &&
       !this.isTokenExpired() &&
@@ -336,10 +339,13 @@ export class TwitchPlugin extends BasePlugin {
         cache: 'no-store'
       });
     } catch (_) {
+      if (!isCurrent()) return false;
       throw new Error('The SoR local server is unavailable. Restart sor-stream-control.service.');
     }
 
+    if (!isCurrent()) return false;
     const data = await response.json().catch(() => ({}));
+    if (!isCurrent()) return false;
     if (!response.ok || !data.authenticated || !data.access_token) {
       throw new Error(data.error || 'Twitch authorization is missing or expired. Sign in again through SoR CAPTURE.');
     }
@@ -382,8 +388,10 @@ export class TwitchPlugin extends BasePlugin {
     }
     const attempt = this.connectionAttempt = (this.connectionAttempt || 0) + 1;
     try {
-      await this.ensureLocalAccessToken();
-      if (attempt !== this.connectionAttempt) return;
+      const tokenReady = await this.ensureLocalAccessToken({
+        isCurrent: () => attempt === this.connectionAttempt
+      });
+      if (!tokenReady || attempt !== this.connectionAttempt) return;
       this.debugLog('Validating Twitch token before chat connect');
       await this.validateToken(attempt);
       if (attempt !== this.connectionAttempt) return;
@@ -436,10 +444,13 @@ export class TwitchPlugin extends BasePlugin {
 
   ensureChatClient() {
     if (!this.chatClient) {
+      const connectionAttempt = this.connectionAttempt;
       this.chatClient = createTwitchChatClient({
         logger: this,
         tokenProvider: async () => {
-          await this.ensureLocalAccessToken();
+          const isCurrent = () => connectionAttempt === this.connectionAttempt;
+          const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+          if (!tokenReady || !isCurrent()) return null;
           return {
             token: this.token?.accessToken || null,
             identity: this.identity || null
@@ -841,6 +852,11 @@ export class TwitchPlugin extends BasePlugin {
       return;
     }
 
+    const connectionAttempt = this.connectionAttempt;
+    const isCurrentConnection = () =>
+      connectionAttempt === this.connectionAttempt && this.state === 'connected';
+    if (!isCurrentConnection()) return;
+
     if ((payload.platform || payload.type) === 'twitch') {
       try {
         this.decorateTwitchBadges(payload);
@@ -911,6 +927,8 @@ export class TwitchPlugin extends BasePlugin {
         this.debugLog('Failed to render Twitch emotes', { error: err?.message || err });
       }
     }
+
+    if (!isCurrentConnection()) return;
 
     const options = { silent };
     if (note) {

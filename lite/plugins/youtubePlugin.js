@@ -537,8 +537,10 @@ export class YoutubePlugin extends BasePlugin {
     return false;
   }
 
-  async isLiveChatIdActive(chatId) {
-    await this.ensureLocalAccessToken();
+  async isLiveChatIdActive(chatId, setupGeneration = this.liveChatSetupGeneration) {
+    const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
+    const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+    if (!tokenReady || !isCurrent()) return false;
     if (!chatId) {
       return false;
     }
@@ -557,11 +559,13 @@ export class YoutubePlugin extends BasePlugin {
     });
 
     const res = await fetch(`https://www.googleapis.com/youtube/v3/liveChat/messages?${params.toString()}`, { headers });
+    if (!isCurrent()) return false;
     if (res.ok) {
       return true;
     }
 
     const errBody = await res.json().catch(() => ({}));
+    if (!isCurrent()) return false;
     const apiErr = this.createApiError(errBody, res.status, 'liveChat.messages');
     if (this.isLiveChatInactiveError(apiErr)) {
       return false;
@@ -671,7 +675,10 @@ export class YoutubePlugin extends BasePlugin {
     return tokenData;
   }
 
-  async ensureLocalAccessToken() {
+  async ensureLocalAccessToken(options = {}) {
+    const isCurrent = typeof options?.isCurrent === 'function' ? options.isCurrent : () => true;
+    if (!isCurrent()) return false;
+
     if (
       this.token?.authSource === LOCAL_TOKEN_SOURCE &&
       !this.isTokenExpired() &&
@@ -687,10 +694,13 @@ export class YoutubePlugin extends BasePlugin {
         cache: 'no-store'
       });
     } catch (error) {
+      if (!isCurrent()) return false;
       throw new Error('The SoR local server is unavailable. Start it with: node scripts/sor-local-server.cjs');
     }
 
+    if (!isCurrent()) return false;
     const data = await response.json().catch(() => ({}));
+    if (!isCurrent()) return false;
     if (!response.ok || !data.authenticated || !data.access_token) {
       throw new Error(data.error || 'YouTube authorization expired. Sign in again through SoR CAPTURE.');
     }
@@ -849,8 +859,9 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async getLiveChatIdFromVideoId(videoId, setupGeneration = this.liveChatSetupGeneration) {
-    await this.ensureLocalAccessToken();
-    if (setupGeneration !== this.liveChatSetupGeneration) return null;
+    const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
+    const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+    if (!tokenReady || !isCurrent()) return null;
     if (!this.isTokenValid()) {
       throw new Error('YouTube token expired. Please reconnect.');
     }
@@ -894,8 +905,9 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async resolveLiveChatId(setupGeneration = this.liveChatSetupGeneration) {
-    await this.ensureLocalAccessToken();
-    if (setupGeneration !== this.liveChatSetupGeneration) return null;
+    const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
+    const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+    if (!tokenReady || !isCurrent()) return null;
     const bypassStoredManual = this.skipStoredManualOnce;
     if (this.skipStoredManualOnce) {
       this.skipStoredManualOnce = false;
@@ -917,7 +929,7 @@ export class YoutubePlugin extends BasePlugin {
 
     if (manualId && manualSource === 'auto') {
       try {
-        const active = await this.isLiveChatIdActive(manualId);
+        const active = await this.isLiveChatIdActive(manualId, setupGeneration);
         if (setupGeneration !== this.liveChatSetupGeneration) return null;
         if (!active) {
           this.log('Stored YouTube live chat ID is no longer active. Clearing saved value.', { liveChatId: manualId });
@@ -1064,12 +1076,15 @@ export class YoutubePlugin extends BasePlugin {
 
   async pollChat() {
     const generation = this.pollGeneration;
-    if (this.state !== 'connected') {
+    const isCurrentPoll = () => generation === this.pollGeneration && this.state === 'connected';
+    if (!isCurrentPoll()) {
       return;
     }
     try {
-      await this.ensureLocalAccessToken();
+      const tokenReady = await this.ensureLocalAccessToken({ isCurrent: isCurrentPoll });
+      if (!tokenReady || !isCurrentPoll()) return;
     } catch (error) {
+      if (!isCurrentPoll()) return;
       this.reportError(error);
       return;
     }
@@ -1100,6 +1115,7 @@ export class YoutubePlugin extends BasePlugin {
           Accept: 'application/json'
         }
       });
+      if (!isCurrentPoll()) return;
 
       if (res.status === 401) {
         throw new Error('YouTube authentication expired. Please reconnect.');
@@ -1111,7 +1127,7 @@ export class YoutubePlugin extends BasePlugin {
       }
 
       const data = await res.json();
-      if (generation !== this.pollGeneration || this.state !== 'connected') {
+      if (!isCurrentPoll()) {
         return;
       }
       this.nextPageToken = data.nextPageToken || null;
@@ -1120,7 +1136,7 @@ export class YoutubePlugin extends BasePlugin {
       if (Array.isArray(data.items) && data.items.length) {
         await Promise.all(
           data.items.map((item) =>
-            this.transformAndPublish(item).catch((err) => {
+            this.transformAndPublish(item, { isCurrent: isCurrentPoll }).catch((err) => {
               this.debugLog('Failed to process YouTube chat item', {
                 error: err?.message || err,
                 itemId: item?.id
@@ -1131,7 +1147,7 @@ export class YoutubePlugin extends BasePlugin {
         );
       }
     } catch (err) {
-      if (generation !== this.pollGeneration) {
+      if (!isCurrentPoll()) {
         return;
       }
       if (this.isLiveChatInactiveError(err) && this.beginLiveChatRecovery({ reason: err })) {
@@ -1141,7 +1157,7 @@ export class YoutubePlugin extends BasePlugin {
       return;
     }
 
-    if (generation !== this.pollGeneration || this.state !== 'connected') {
+    if (!isCurrentPoll()) {
       return;
     }
     this.pollTimer = window.setTimeout(() => this.pollChat(), this.pollInterval);
@@ -1180,6 +1196,13 @@ export class YoutubePlugin extends BasePlugin {
     if (!item) {
       return;
     }
+
+    const setupGeneration = this.liveChatSetupGeneration;
+    const isCurrent = () =>
+      this.state === 'connected' &&
+      setupGeneration === this.liveChatSetupGeneration &&
+      (typeof options.isCurrent !== 'function' || options.isCurrent());
+    if (!isCurrent()) return;
 
     const transport =
       options.transport ||
@@ -1299,7 +1322,7 @@ export class YoutubePlugin extends BasePlugin {
       this.debugLog('Prepared YouTube chat payload', debugSnapshot);
     }
 
-    await this.publishWithEmotes(message, { silent: true, note });
+    await this.publishWithEmotes(message, { silent: true, note, isCurrent });
   }
 
   deriveGiftMetadata(snippet, sanitizedMessage = '') {
@@ -1982,6 +2005,8 @@ export class YoutubePlugin extends BasePlugin {
       return;
     }
     const { silent = true, note = null } = options;
+    const isCurrent = typeof options.isCurrent === 'function' ? options.isCurrent : () => true;
+    if (!isCurrent()) return;
 
     if (typeof message.previewText !== 'string' || !message.previewText.length) {
       // textonly=true carries literal chatmessage text: do not HTML-parse/encode it or add emotes. HTML mode uses the provider/adapter safety boundary; Lite bypasses background.js.
@@ -1996,6 +2021,8 @@ export class YoutubePlugin extends BasePlugin {
         this.debugLog('Failed to render YouTube emotes', { error: err?.message || err });
       }
     }
+
+    if (!isCurrent()) return;
 
     const publishOptions = { silent, preview: this.formatChatPreview(message) };
     if (note) {

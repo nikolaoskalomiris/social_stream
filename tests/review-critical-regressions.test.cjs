@@ -52,6 +52,116 @@ for (const outcome of ['response', 'error']) {
     });
 }
 
+for (const outcome of ['response', 'error']) {
+    test(`YouTube Lite ignores a late local-token ${outcome} after disconnect`, async () => {
+        const time = clock();
+        const tokenRequest = deferred();
+        let fetchCalls = 0;
+        let tokenApplications = 0;
+        const errors = [];
+        const context = vm.createContext({
+            window: time,
+            console,
+            URLSearchParams,
+            storage: { get(key, fallback) { return fallback; }, set() {}, remove() {} },
+            fetch: () => {
+                fetchCalls++;
+                return tokenRequest.promise;
+            }
+        });
+        for (const file of ['lite/plugins/basePlugin.js', 'lite/plugins/youtubePlugin.js']) {
+            vm.runInContext(read(file).replace(/^import .*;\\r?\\n/gm, '').replace(/^export /gm, ''), context);
+        }
+        vm.runInContext('globalThis.Plugin = YoutubePlugin;', context);
+        const plugin = new context.Plugin({ messenger: { getSessionId() { return 'fixture'; } } });
+        plugin.state = 'connected';
+        plugin.liveChatId = 'fixture-chat';
+        plugin.token = {
+            accessToken: 'near-expiry-token',
+            authSource: 'sor-local-server',
+            expiresAt: Date.now() + 1000
+        };
+        plugin.applyLocalTokenResponse = () => { tokenApplications++; };
+        plugin.reportError = error => errors.push(error);
+
+        const pendingPoll = plugin.pollChat();
+        await flush();
+        assert.equal(fetchCalls, 1, 'Polling should be waiting for the local token lookup');
+        plugin.stopListening();
+        plugin.state = 'idle';
+
+        if (outcome === 'error') {
+            tokenRequest.reject(new Error('Local token lookup failed'));
+        } else {
+            tokenRequest.resolve({
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    authenticated: true,
+                    access_token: 'fresh-token',
+                    expires_at: Date.now() + 3600000
+                })
+            });
+        }
+        await pendingPoll;
+
+        assert.deepEqual(errors, [], 'A disconnected poll must not surface a late token error');
+        assert.equal(tokenApplications, 0, 'A late token response must not restore credentials after disconnect');
+        assert.equal(fetchCalls, 1, 'A disconnected poll must not continue to the YouTube messages API');
+        assert.equal(time.timers.size, 0, 'A disconnected poll must not schedule another request');
+    });
+}
+
+test('YouTube Lite does not publish an emote render from a replaced chat connection', async () => {
+    const renderRequest = deferred();
+    let renderStarted = false;
+    const published = [];
+    const context = vm.createContext({
+        window: clock(),
+        console,
+        safeHtml: value => String(value ?? ''),
+        htmlToText: value => String(value ?? ''),
+        getChatPreviewText: value => String(value?.previewText || value?.chatmessage || ''),
+        storage: { get(key, fallback) { return fallback; }, set() {}, remove() {} }
+    });
+    for (const file of ['lite/plugins/basePlugin.js', 'lite/plugins/youtubePlugin.js']) {
+        vm.runInContext(read(file).replace(/^import .*;\\r?\\n/gm, '').replace(/^export /gm, ''), context);
+    }
+    vm.runInContext('globalThis.Plugin = YoutubePlugin;', context);
+    const plugin = new context.Plugin({ messenger: { getSessionId() { return 'fixture'; } } });
+    plugin.state = 'connected';
+    plugin.liveChatSetupGeneration = 4;
+    plugin.emotes = {
+        render: async () => {
+            renderStarted = true;
+            return renderRequest.promise;
+        }
+    };
+    plugin.formatChatPreview = () => 'Fixture: Hello';
+    plugin.publish = message => published.push(message);
+    plugin.buildEmoteContext = () => ({ platform: 'youtube' });
+
+    const pending = plugin.transformAndPublish({
+        id: 'old-youtube-message',
+        snippet: {
+            type: 'textMessageEvent',
+            publishedAt: '2026-12-13T21:00:00.000Z',
+            displayMessage: 'Hello'
+        },
+        authorDetails: { displayName: 'Fixture Viewer', channelId: 'fixture-user' }
+    });
+    await flush();
+    assert.equal(renderStarted, true, 'The fixture should pause during asynchronous emote rendering');
+
+    // A reconnect can make the plugin connected again; the generation must still identify the old message.
+    plugin.liveChatSetupGeneration++;
+    plugin.state = 'connected';
+    renderRequest.resolve('Hello');
+    await pending;
+
+    assert.equal(published.length, 0, 'A message from the previous chat generation must not be published');
+});
+
 test('AI overlay defaults use the active page key even when its name is numeric', () => {
     const context = vm.createContext({});
     vm.runInContext(read('shared/aiPrompt/overlayStore.js'), context);
