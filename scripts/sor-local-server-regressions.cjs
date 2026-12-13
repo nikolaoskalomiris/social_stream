@@ -19,14 +19,16 @@ async function reservePort() {
   return port;
 }
 
-function requestWithHost(port, host, origin) {
+function requestWithHost(port, host, origin, requestPath = '/api/youtube/session', method = 'GET') {
   return new Promise((resolve, reject) => {
+    const headers = { Host: host };
+    if (origin) headers.Origin = origin;
     const request = http.request({
       hostname: '127.0.0.1',
       port,
-      path: '/api/youtube/session',
-      method: 'GET',
-      headers: { Host: host, Origin: origin }
+      path: requestPath,
+      method,
+      headers
     }, response => {
       let body = '';
       response.setEncoding('utf8');
@@ -59,6 +61,61 @@ async function waitForServer(url, child, getOutput) {
   const port = await reservePort();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sor-local-auth-test-'));
   const origin = `http://127.0.0.1:${port}`;
+  const mockFetchPath = path.join(home, 'mock-twitch-fetch.cjs');
+  fs.writeFileSync(mockFetchPath, `
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const originalFetch = globalThis.fetch.bind(globalThis);
+const callsPath = path.join(process.env.HOME, 'mock-twitch-calls.json');
+
+globalThis.fetch = async (input, init = {}) => {
+  const requestUrl = typeof input === 'string' ? input : input.url;
+  if (requestUrl !== 'https://id.twitch.tv/oauth2/token') {
+    return originalFetch(input, init);
+  }
+
+  const params = new URLSearchParams(init.body || '');
+  const calls = fs.existsSync(callsPath) ? JSON.parse(fs.readFileSync(callsPath, 'utf8')) : [];
+  calls.push({
+    grant_type: params.get('grant_type'),
+    client_id: params.get('client_id'),
+    has_client_secret: Boolean(params.get('client_secret')),
+    has_code: Boolean(params.get('code')),
+    has_redirect_uri: Boolean(params.get('redirect_uri')),
+    has_refresh_token: Boolean(params.get('refresh_token'))
+  });
+  fs.writeFileSync(callsPath, JSON.stringify(calls, null, 2));
+
+  const grantType = params.get('grant_type');
+  const body = grantType === 'authorization_code'
+    ? {
+        access_token: 'fixture-twitch-access-token',
+        refresh_token: 'fixture-twitch-refresh-token',
+        expires_in: 3600,
+        scope: ['chat:read', 'chat:edit', 'bits:read', 'channel:read:subscriptions', 'channel:read:redemptions'],
+        token_type: 'bearer'
+      }
+    : grantType === 'refresh_token'
+      ? {
+          access_token: 'fixture-twitch-refreshed-access-token',
+          refresh_token: 'fixture-twitch-rotated-refresh-token',
+          expires_in: 3600,
+          scope: ['chat:read', 'chat:edit', 'bits:read', 'channel:read:subscriptions', 'channel:read:redemptions'],
+          token_type: 'bearer'
+        }
+      : { error: 'unsupported_grant_type' };
+
+  return new Response(JSON.stringify(body), {
+    status: grantType === 'authorization_code' || grantType === 'refresh_token' ? 200 : 400,
+    headers: { 'Content-Type': 'application/json' }
+  });
+};
+`, { mode: 0o600 });
+
+  const existingNodeOptions = process.env.NODE_OPTIONS || '';
+  const mockNodeOptions = [existingNodeOptions, `--require=${mockFetchPath}`].filter(Boolean).join(' ');
+
   let output = '';
   const child = spawn(process.execPath, [serverPath], {
     cwd: repoRoot,
@@ -69,7 +126,8 @@ async function waitForServer(url, child, getOutput) {
       SOR_HOST: '127.0.0.1',
       SOR_PORT: String(port),
       SOR_GOOGLE_CLIENT_ID: '',
-      SOR_GOOGLE_CLIENT_SECRET: ''
+      SOR_GOOGLE_CLIENT_SECRET: '',
+      NODE_OPTIONS: mockNodeOptions
     },
     stdio: ['ignore', 'pipe', 'pipe']
   });
@@ -161,9 +219,14 @@ async function waitForServer(url, child, getOutput) {
       client_secret: twitchClientSecret
     }), { mode: 0o600 });
 
-    const twitchStartResponse = await fetch(`${origin}/api/twitch/start`);
+    const twitchStartResponse = await requestWithHost(
+      port,
+      `localhost:${port}`,
+      `http://localhost:${port}`,
+      '/api/twitch/start'
+    );
     assert.equal(twitchStartResponse.status, 200);
-    const twitchStart = await twitchStartResponse.json();
+    const twitchStart = JSON.parse(twitchStartResponse.body);
     const twitchAuthorizationUrl = new URL(twitchStart.authorizationUrl);
     assert.equal(twitchAuthorizationUrl.origin, 'https://id.twitch.tv');
     assert.equal(twitchAuthorizationUrl.searchParams.get('response_type'), 'code');
@@ -184,6 +247,59 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(twitchSession.authenticated, false);
     assert.equal(twitchSession.client_id, twitchClientId);
     assert.equal(JSON.stringify(twitchSession).includes(twitchClientSecret), false);
+
+    const callbackResponse = await requestWithHost(
+      port,
+      `localhost:${port}`,
+      null,
+      `/api/twitch/callback?code=fixture-twitch-auth-code&state=${encodeURIComponent(twitchAuthorizationUrl.searchParams.get('state'))}`
+    );
+    assert.equal(callbackResponse.status, 302, 'Twitch callback must complete and redirect into the same local dock');
+    const callbackLocation = new URL(callbackResponse.headers.location);
+    assert.equal(callbackLocation.origin, `http://localhost:${port}`);
+    assert.equal(callbackLocation.pathname, '/lite/index.html');
+    assert.equal(callbackLocation.searchParams.get('view'), 'dock');
+    assert.equal(callbackLocation.searchParams.get('twitch_local_auth'), 'complete');
+
+    const twitchTokenPath = path.join(configDirectory, 'twitch-token.json');
+    let savedTwitchToken = JSON.parse(fs.readFileSync(twitchTokenPath, 'utf8'));
+    assert.equal(savedTwitchToken.access_token, 'fixture-twitch-access-token');
+    assert.equal(savedTwitchToken.refresh_token, 'fixture-twitch-refresh-token');
+    assert.equal((fs.statSync(twitchTokenPath).mode & 0o777), 0o600, 'Twitch token file must be owner-only');
+
+    const authenticatedTwitchResponse = await fetch(`${origin}/api/twitch/session`);
+    assert.equal(authenticatedTwitchResponse.status, 200);
+    const authenticatedTwitch = await authenticatedTwitchResponse.json();
+    assert.equal(authenticatedTwitch.authenticated, true);
+    assert.equal(authenticatedTwitch.access_token, 'fixture-twitch-access-token');
+    assert.equal(authenticatedTwitch.refresh_supported, true);
+    assert.equal(JSON.stringify(authenticatedTwitch).includes(twitchClientSecret), false);
+
+    savedTwitchToken.expires_at = Date.now() - 1;
+    fs.writeFileSync(twitchTokenPath, JSON.stringify(savedTwitchToken), { mode: 0o600 });
+    const refreshedTwitchResponse = await fetch(`${origin}/api/twitch/session`);
+    assert.equal(refreshedTwitchResponse.status, 200);
+    const refreshedTwitch = await refreshedTwitchResponse.json();
+    assert.equal(refreshedTwitch.authenticated, true);
+    assert.equal(refreshedTwitch.access_token, 'fixture-twitch-refreshed-access-token');
+    const rotatedTwitchToken = JSON.parse(fs.readFileSync(twitchTokenPath, 'utf8'));
+    assert.equal(rotatedTwitchToken.refresh_token, 'fixture-twitch-rotated-refresh-token');
+
+    const mockCalls = JSON.parse(fs.readFileSync(path.join(home, 'mock-twitch-calls.json'), 'utf8'));
+    assert.equal(mockCalls.length, 2);
+    assert.equal(mockCalls[0].grant_type, 'authorization_code');
+    assert.equal(mockCalls[0].client_id, twitchClientId);
+    assert.equal(mockCalls[0].has_client_secret, true);
+    assert.equal(mockCalls[0].has_code, true);
+    assert.equal(mockCalls[0].has_redirect_uri, true);
+    assert.equal(mockCalls[1].grant_type, 'refresh_token');
+    assert.equal(mockCalls[1].has_client_secret, true);
+    assert.equal(mockCalls[1].has_refresh_token, true);
+
+    const twitchSignoutResponse = await fetch(`${origin}/api/twitch/signout`, { method: 'POST' });
+    assert.equal(twitchSignoutResponse.status, 200);
+    assert.equal((await twitchSignoutResponse.json()).signedOut, true);
+    assert.equal(fs.existsSync(twitchTokenPath), false, 'Twitch sign-out must remove the local token file');
 
     const localhostSessionResponse = await requestWithHost(
       port,
@@ -220,7 +336,7 @@ async function waitForServer(url, child, getOutput) {
       assert.equal(blocked.status, 404, `Sensitive path must not be served: ${secretPath}`);
     }
 
-    console.log('SoR local server: YouTube PKCE, Twitch authorization-code URL, server-side Twitch secret isolation, local token session routes, loopback restrictions, sign-out, and private-file blocking pass');
+    console.log('SoR local server: YouTube PKCE, Twitch authorization code exchange, same-dock callback, private token storage, refresh-token rotation, sign-out, loopback restrictions and private-file blocking pass');
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => {
