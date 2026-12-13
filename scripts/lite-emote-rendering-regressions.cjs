@@ -28,7 +28,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         replyWave: !!container.querySelector('i small img[src="/wave.png"]'),
         plainText: plainContainer.textContent,
         zeroWidth: !!plainContainer.querySelector('.zero-width-span img.zero-width-emote'),
-        unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' })
+        unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' }),
+        unsupportedKickEmotes: await manager.fetchSevenChannel({ platform: 'kick', userId: 'legacy-kick-channel' })
       };
     });
     assert.equal(results.nativeAlt, 'hello Wave there', 'Emote names inside existing attributes must remain text');
@@ -37,6 +38,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
+    assert.equal(results.unsupportedKickEmotes, null, 'The Lite emote manager must not query Kick-specific emote endpoints');
     console.log('Lite emote rendering: attributes, reply markup, escaping, zero-width and unchanged text pass');
   } finally {
     if (browser) await browser.close();

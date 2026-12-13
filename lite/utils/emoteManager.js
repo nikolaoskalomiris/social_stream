@@ -382,12 +382,6 @@ export class EmoteManager {
       url = `https://7tv.io/v3/users/twitch/${encodeURIComponent(userId)}`;
     } else if (platform === 'youtube' && channelId) {
       url = `https://7tv.io/v3/users/youtube/${encodeURIComponent(channelId)}`;
-    } else if (platform === 'kick') {
-      const identifier = userId || channelId;
-      if (!identifier) {
-        return null;
-      }
-      url = `https://7tv.io/v3/users/kick/${encodeURIComponent(identifier)}`;
     } else {
       return null;
     }
