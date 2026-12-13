@@ -1,0 +1,160 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const { test } = require('node:test');
+
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+
+async function waitFor(predicate, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  }
+  assert.fail('Timed out waiting for the YouTube stream retry fixture.');
+}
+
+test('YouTube Streaming API obtains fresh local credentials on automatic retry', async () => {
+  const source = read('providers/youtube/liveChat.js');
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const { createYouTubeLiveChat } = await import(moduleUrl);
+
+  let tokenProviderCalls = 0;
+  let fetchCalls = 0;
+  const authorizationHeaders = [];
+  const fetchImplementation = async (_url, init) => {
+    fetchCalls++;
+    authorizationHeaders.push(init.headers.Authorization);
+
+    if (fetchCalls === 1) {
+      return {
+        ok: true,
+        status: 200,
+        body: {
+          getReader() {
+            return {
+              async read() { return { done: true, value: undefined }; },
+              releaseLock() {}
+            };
+          }
+        }
+      };
+    }
+
+    return new Promise((_resolve, reject) => {
+      const abort = () => reject(Object.assign(new Error('Fixture stream aborted'), { name: 'AbortError' }));
+      if (init.signal.aborted) abort();
+      else init.signal.addEventListener('abort', abort, { once: true });
+    });
+  };
+
+  const client = createYouTubeLiveChat({
+    mode: 'stream',
+    retry: { minDelayMs: 5, maxDelayMs: 5, factor: 1 },
+    streaming: { endpoint: 'https://example.invalid/live-chat', maxResults: 10 },
+    tokenProvider: async () => ({ accessToken: `token-${++tokenProviderCalls}` }),
+    fetchImplementation,
+    abortControllerFactory: () => new AbortController()
+  });
+
+  await client.start({ chatId: 'fixture-chat' });
+  await waitFor(() => fetchCalls === 2);
+
+  assert.equal(tokenProviderCalls, 2,
+    'An automatic stream retry must ask the provider for current local credentials');
+  assert.deepEqual(authorizationHeaders, ['Bearer token-1', 'Bearer token-2'],
+    'The replacement stream request must use the refreshed token');
+
+  client.stop();
+});
+
+test('YouTube Streaming API invalidates in-flight message work after a new stream attempt', async () => {
+  const handlers = new Map();
+  let streamOptions = null;
+  let startOptions = null;
+  const client = {
+    on(event, handler) {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    stop() {},
+    start(options) {
+      startOptions = options;
+      return Promise.resolve();
+    },
+    getState() {
+      return { pageToken: 'replacement-page-token' };
+    }
+  };
+
+  class YoutubePlugin {
+    constructor(options) {
+      this.options = options;
+      this.state = 'idle';
+      this.pollGeneration = 0;
+      this.token = { accessToken: 'cached-token' };
+      this.liveChatId = 'fixture-chat';
+      this.nextPageToken = null;
+    }
+    stopListening() { this.pollGeneration++; }
+    isTokenValid() { return true; }
+    log() {}
+    debugLog() {}
+    stopSubscriberWatcher() {}
+    reportError(error) { this.lastError = error; }
+  }
+
+  const context = vm.createContext({
+    console,
+    YoutubePlugin,
+    createYouTubeLiveChat(options) {
+      streamOptions = options;
+      return client;
+    },
+    YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
+    YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
+  });
+
+  const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replace(/^export\s+/gm, '');
+  vm.runInContext(`${adapterSource}\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+
+  const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
+  plugin.state = 'connected';
+  plugin.ensureLocalAccessToken = async ({ isCurrent }) => {
+    assert.equal(isCurrent(), true, 'A current stream attempt may obtain local credentials');
+    plugin.token = { accessToken: 'fresh-local-token' };
+    return true;
+  };
+
+  plugin.startListening();
+  assert.deepEqual(startOptions, { chatId: 'fixture-chat' },
+    'The stream client must use the local token provider instead of pinning a possibly stale start token');
+
+  const token = await streamOptions.tokenProvider();
+  assert.equal(token.accessToken, 'fresh-local-token');
+
+  handlers.get('status')({ status: 'running', meta: {} });
+  let isCurrentDuringRender = null;
+  let finishRender;
+  plugin.transformAndPublish = (_message, options) => {
+    isCurrentDuringRender = options.isCurrent();
+    return new Promise(resolve => { finishRender = resolve; });
+  };
+
+  const pendingMessage = handlers.get('chat')({ raw: { id: 'old-stream-message' } });
+  assert.equal(isCurrentDuringRender, true, 'The message starts in the active stream generation');
+
+  handlers.get('status')({ status: 'running', meta: { retry: true } });
+  assert.equal(isCurrentDuringRender, false,
+    'A new stream attempt must invalidate an asynchronous render from the previous attempt');
+
+  finishRender();
+  await pendingMessage;
+  assert.equal(plugin.nextPageToken, null,
+    'The previous stream attempt must not update state after its message work becomes stale');
+});

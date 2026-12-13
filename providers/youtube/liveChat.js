@@ -258,14 +258,15 @@ export function createYouTubeLiveChat(options = {}) {
   }
 
   async function ensureToken(startOptions = {}, generation = state.generation) {
+    const forceRefreshToken = Boolean(startOptions.forceRefreshToken);
     const startToken = normalizeToken(startOptions.token);
-    if (startToken) {
+    if (startToken && !forceRefreshToken) {
       state.token = startToken;
       logDebug('Access token supplied via start options');
       return;
     }
 
-    if (state.token && state.token.accessToken && !startOptions.forceRefreshToken) {
+    if (state.token && state.token.accessToken && !forceRefreshToken) {
       logDebug('Reusing cached access token');
       return;
     }
@@ -743,9 +744,10 @@ export function createYouTubeLiveChat(options = {}) {
     logDebug('Scheduling live chat retry', { attempt, delay });
     state.retryTimer = setTimeout(() => {
       state.retryTimer = null;
-      // Let start() enter STARTING itself; it ignores an already-starting client.
+      // Refresh credentials through the provider before retrying. The provider
+      // can reuse a still-valid local token or refresh one nearing expiry.
       updateStatus(STATUS.IDLE, { mode: state.mode, attempt, retry: true });
-      start(state.lastStartOptions || {}).catch((err) => {
+      start({ ...(state.lastStartOptions || {}), forceRefreshToken: true }).catch((err) => {
         logDebug('Retry failed', err);
         handleStreamError(err);
       });

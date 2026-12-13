@@ -24,9 +24,11 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
 
     this.streamClient = null;
     this.streamClientDisposers = [];
+    this.streamDeliveryGeneration = 0;
   }
 
   stopListening() {
+    this.streamDeliveryGeneration = (this.streamDeliveryGeneration || 0) + 1;
     super.stopListening();
     if (this.streamClient) {
       this.streamClient.stop({ suppressStatus: true });
@@ -48,12 +50,12 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
       return;
     }
 
+    this.streamDeliveryGeneration = (this.streamDeliveryGeneration || 0) + 1;
     const client = this.ensureStreamClient();
     client.stop({ suppressStatus: true });
     client
       .start({
-        chatId: this.liveChatId,
-        token: this.token
+        chatId: this.liveChatId
       })
       .catch((error) => {
         if (this.state !== 'connected') {
@@ -72,7 +74,13 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
       mode: 'stream',
       logger: createLogger(this),
       tokenProvider: async () => {
-        await this.ensureLocalAccessToken();
+        const streamGeneration = this.streamDeliveryGeneration;
+        const isCurrent = () =>
+          streamGeneration === this.streamDeliveryGeneration &&
+          this.state === 'connected' &&
+          this.streamClient === client;
+        const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+        if (!tokenReady || !isCurrent()) return null;
         return this.token;
       },
       chatIdResolver: async () => this.liveChatId,
@@ -84,6 +92,15 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
 
     disposers.push(
       client.on(YOUTUBE_LIVE_CHAT_EVENTS.STATUS, ({ status, meta }) => {
+        if (
+          status === YOUTUBE_LIVE_CHAT_STATUS.RUNNING ||
+          status === YOUTUBE_LIVE_CHAT_STATUS.ERROR ||
+          status === YOUTUBE_LIVE_CHAT_STATUS.IDLE
+        ) {
+          // A new stream attempt invalidates any message still being decorated
+          // from the previous request. Stop/retry transitions do the same.
+          this.streamDeliveryGeneration = (this.streamDeliveryGeneration || 0) + 1;
+        }
         if (status === YOUTUBE_LIVE_CHAT_STATUS.RUNNING) {
           this.debugLog('YouTube streaming connected.', meta);
         }
@@ -121,8 +138,17 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         if (this.state !== 'connected' || !chat?.raw) {
           return;
         }
+        const deliveryGeneration = this.streamDeliveryGeneration;
+        const isCurrent = () =>
+          deliveryGeneration === this.streamDeliveryGeneration &&
+          this.state === 'connected' &&
+          this.streamClient === client;
         try {
-          await this.transformAndPublish(chat.raw, { transport: 'youtube_streaming_api' });
+          await this.transformAndPublish(chat.raw, {
+            transport: 'youtube_streaming_api',
+            isCurrent
+          });
+          if (!isCurrent()) return;
           const streamState = client.getState();
           this.nextPageToken = streamState?.pageToken || null;
         } catch (error) {
