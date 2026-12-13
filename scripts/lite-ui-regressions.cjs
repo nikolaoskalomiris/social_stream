@@ -7,19 +7,24 @@ const MOCK_RELAY_HTML = `<!doctype html>
 <html><head><meta charset="utf-8"></head><body>
 <script>
   const params = new URLSearchParams(location.search);
-  const room = params.get('room') || '';
   const push = params.get('push') || '';
-  const relay = new BroadcastChannel('sor-stream-control-regression');
   window.addEventListener('message', event => {
     if (event.source !== window.parent) return;
-    const payload = event.data?.sendData?.overlayNinja;
-    if (!payload || !push) return;
-    relay.postMessage({ room: push, payload });
-  });
-  relay.addEventListener('message', event => {
-    const data = event.data;
-    if (!data || data.room !== room || !data.payload) return;
-    window.parent.postMessage({ overlayNinja: data.payload }, '*');
+    const outgoing = event.data?.sendData?.overlayNinja;
+    if (outgoing && push) {
+      window.parent.postMessage({
+        __sorMockRelayOutbound: true,
+        room: push,
+        payload: outgoing
+      }, '*');
+    }
+    const delivered = event.data?.__sorMockRelayDeliver;
+    if (delivered) {
+      window.parent.postMessage({
+        overlayNinja: delivered,
+        __sorMockRelayInbound: true
+      }, '*');
+    }
   });
 </script>
 </body></html>`;
@@ -114,6 +119,29 @@ const MOCK_RELAY_HTML = `<!doctype html>
         });
       }
       return route.abort();
+    });
+    await context.addInitScript(() => {
+      if (window.top !== window) return;
+      const sessionId = new URLSearchParams(window.location.search).get('session') || '';
+      const relay = new BroadcastChannel('sor-stream-control-regression');
+      window.addEventListener('message', event => {
+        const frame = document.getElementById('dock-relay');
+        const packet = event.data;
+        if (
+          event.source !== frame?.contentWindow ||
+          !packet?.__sorMockRelayOutbound ||
+          packet.room !== sessionId ||
+          !packet.payload
+        ) return;
+        relay.postMessage({ room: packet.room, payload: packet.payload });
+      });
+      relay.addEventListener('message', event => {
+        const packet = event.data;
+        if (!packet || packet.room !== sessionId || !packet.payload) return;
+        document.getElementById('dock-relay')?.contentWindow?.postMessage({
+          __sorMockRelayDeliver: packet.payload
+        }, '*');
+      });
     });
     const page = await context.newPage();
     const errors = [];
@@ -499,12 +527,14 @@ const MOCK_RELAY_HTML = `<!doctype html>
       timestamp: Date.now(),
       raw: { tags: { badges: { moderator: '1' } } }
     };
-    await captureRelayFrame.evaluate(({ payload, channelName }) => new Promise(resolve => {
+    await captureRelayFrame.evaluate((payload) => {
       const params = new URLSearchParams(location.search);
-      const relay = new BroadcastChannel(channelName);
-      relay.postMessage({ room: params.get('push'), payload });
-      window.setTimeout(() => { relay.close(); resolve(true); }, 40);
-    }), { payload: twitchActionFixture, channelName: 'sor-stream-control-regression' });
+      window.parent.postMessage({
+        __sorMockRelayOutbound: true,
+        room: params.get('push'),
+        payload
+      }, '*');
+    }, twitchActionFixture);
     const twitchAction = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="action"]');
     await twitchAction.waitFor({ state: 'attached' });
     assert.equal(await twitchAction.locator('.activity-item__name').textContent(), 'Twitch Action Viewer');
@@ -526,12 +556,14 @@ const MOCK_RELAY_HTML = `<!doctype html>
       isMember: true,
       timestamp: Date.now() + 1
     };
-    await captureRelayFrame.evaluate(({ payload, channelName }) => new Promise(resolve => {
+    await captureRelayFrame.evaluate((payload) => {
       const params = new URLSearchParams(location.search);
-      const relay = new BroadcastChannel(channelName);
-      relay.postMessage({ room: params.get('push'), payload });
-      window.setTimeout(() => { relay.close(); resolve(true); }, 40);
-    }), { payload: youtubeFixture, channelName: 'sor-stream-control-regression' });
+      window.parent.postMessage({
+        __sorMockRelayOutbound: true,
+        room: params.get('push'),
+        payload
+      }, '*');
+    }, youtubeFixture);
     const youtubeSuperchat = relayChat.locator('.activity-item[data-platform="youtube"][data-event-type="superchat"]');
     await youtubeSuperchat.waitFor({ state: 'attached' });
     assert.equal(await youtubeSuperchat.locator('.activity-item__name').textContent(), 'Verified YouTube Member');
