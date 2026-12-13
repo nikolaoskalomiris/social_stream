@@ -501,14 +501,18 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 
-    const captureRelayFrame = relayCapture.frames().find(frame =>
-      frame.url().startsWith('https://vdo.socialstream.ninja/')
+    const relayFrameElement = await relayCapture.locator('#dock-relay').elementHandle();
+    assert.ok(relayFrameElement, 'The Capture dock must contain its relay iframe element');
+    const captureRelayFrame = await relayFrameElement.contentFrame();
+    assert.ok(
+      captureRelayFrame,
+      `The Capture dock iframe must expose a browsing context (src: ${await relayCapture.locator('#dock-relay').getAttribute('src')})`
     );
-    assert.ok(captureRelayFrame, 'The Capture dock must have its relay iframe loaded');
+    await captureRelayFrame.waitForLoadState('load');
     assert.equal(
       await captureRelayFrame.evaluate(() => typeof window.__sorMockRelayPublish),
       'function',
-      'The test relay binding must be available inside the mocked external iframe'
+      `The test relay binding must be available inside the mocked external iframe (frame URL: ${captureRelayFrame.url()})`
     );
 
     await relayCapture.locator('#session-test').click();
