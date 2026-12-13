@@ -79,22 +79,28 @@ async function run() {
   assert.deepEqual(received.chatbadges, [], 'Official badge images are resolved by the Twitch plugin, not replaced with emoji');
   assert.equal(received.event, 'message', 'The TMI chat event should normalize to a standard message');
 
-  const stableColor = received.nameColor;
-  fakeTmiClient.emit(
-    'chat',
-    '#stateofreason',
-    {
-      username: 'viewer',
-      'display-name': 'Viewer',
-      badges: {},
-      'badge-info': {},
-      'user-id': '123456',
-      'tmi-sent-ts': '1700000000001'
-    },
-    'No custom colour set',
-    false
-  );
-  assert.equal(received.nameColor, stableColor, 'Fallback username colours must be deterministic per account');
+  const emitUnassignedColorMessage = (timestamp) => {
+    fakeTmiClient.emit(
+      'chat',
+      '#stateofreason',
+      {
+        username: 'viewer',
+        'display-name': 'Viewer',
+        badges: {},
+        'badge-info': {},
+        'user-id': '123456',
+        'tmi-sent-ts': String(timestamp)
+      },
+      'No custom colour set',
+      false
+    );
+  };
+
+  emitUnassignedColorMessage(1700000000001);
+  const fallbackColor = received.nameColor;
+  assert.match(fallbackColor, /^#[0-9A-F]{6}$/, 'Users without a custom colour should receive a valid fallback colour');
+  emitUnassignedColorMessage(1700000000002);
+  assert.equal(received.nameColor, fallbackColor, 'Fallback username colours must be deterministic per account');
   assert.equal(received.event, 'message', 'Ordinary Twitch chat must remain a message event');
 
   chat.destroy();
