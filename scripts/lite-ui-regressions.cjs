@@ -39,15 +39,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(await discoveryInterval.inputValue(), '0');
     await page.getByRole('button', { name: 'YouTube options', exact: true }).click();
     await page.getByRole('button', { name: 'Twitch options', exact: true }).click();
-    const twitchClientId = page.getByLabel('Twitch Client ID (required for local OAuth)', { exact: true });
+    const twitchClientId = page.getByLabel('Twitch Client ID', { exact: true });
     assert.equal(await twitchClientId.isVisible(), true);
-    assert.match(await page.locator('[data-plugin-id="twitch"] .field__help').textContent(), /127\.0\.0\.1:4249\/lite\/index\.html/);
-    await twitchClientId.fill('fixture-twitch-client-id');
-    await twitchClientId.blur();
-    assert.equal(
-      await page.evaluate(() => JSON.parse(localStorage.getItem('ssn-lite::twitch.clientId'))),
-      'fixture-twitch-client-id'
-    );
+    assert.equal(await twitchClientId.isEditable(), false, 'The local OAuth helper is authoritative for the Twitch Client ID');
+    assert.match(await page.locator('[data-plugin-id="twitch"] .field__help').textContent(), /localhost:8080\\/api\\/twitch\\/callback/);
     assert.equal(await page.getByLabel('Channel (optional)', { exact: true }).isVisible(), true);
     await page.getByRole('button', { name: 'Twitch options', exact: true }).click();
     const initial = new URL(await page.locator('#session-url').inputValue());
