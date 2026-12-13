@@ -272,8 +272,7 @@ export class TwitchPlugin extends BasePlugin {
       redirect_uri: redirectUri,
       response_type: 'token',
       scope: TWITCH_SCOPES.join(' '),
-      state,
-      force_verify: 'true'
+      state
     });
 
     window.location.assign(`https://id.twitch.tv/oauth2/authorize?${params.toString()}`);
