@@ -4,33 +4,20 @@ const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
 const MOCK_RELAY_HTML = `<!doctype html>
-<html><head><meta charset="utf-8"></head><body>
+<html><head><meta charset="utf-8"></head><body data-sor-mock-relay="ready">
 <script>
-  const params = new URLSearchParams(location.search);
-  const push = params.get('push') || '';
+  // srcdoc has no query string, so the parent records the relay room on the iframe.
+  const push = window.frameElement?.dataset.sorMockRelayPush || '';
   window.addEventListener('message', event => {
-    const data = event.data;
-    window.__sorMockRelayObserve({
-      sourceIsParent: event.source === window.parent,
-      origin: event.origin,
-      dataType: typeof data,
-      keys: data && typeof data === 'object' ? Object.keys(data) : [],
-      sendDataKeys: data?.sendData && typeof data.sendData === 'object' ? Object.keys(data.sendData) : [],
-      hasOverlayPayload: Boolean(data?.sendData?.overlayNinja),
-      push
-    }).catch(error => console.error('[SoR mock iframe observer]', error));
     if (event.source !== window.parent) return;
+    const data = event.data;
     const outgoing = data?.sendData?.overlayNinja;
     if (outgoing && push) {
-      if (typeof window.__sorMockRelayPublish !== 'function') {
-        window.parent.postMessage({ __sorMockRelayBindingMissing: true }, '*');
-        return;
-      }
-      window.__sorMockRelayPublish({ room: push, payload: outgoing }).catch(error => {
-        console.error('[SoR mock iframe relay]', error);
-      });
+      window.parent.postMessage({
+        __sorMockRelayOutbound: { room: push, payload: outgoing }
+      }, '*');
     }
-    const delivered = event.data?.__sorMockRelayDeliver;
+    const delivered = data?.__sorMockRelayDeliver;
     if (delivered) {
       window.parent.postMessage({
         overlayNinja: delivered,
@@ -121,28 +108,13 @@ const MOCK_RELAY_HTML = `<!doctype html>
     const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
     await context.route('**/*', route => {
       const requestUrl = route.request().url();
-      if (requestUrl.startsWith('http://127.0.0.1:4249/__mock-vdo-relay/')) {
-        return route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          body: MOCK_RELAY_HTML
-        });
-      }
       if (requestUrl.startsWith('http://127.0.0.1:4249/')) return route.continue();
-      if (requestUrl.startsWith('https://vdo.socialstream.ninja/')) {
-        return route.fulfill({
-          status: 200,
-          contentType: 'text/html; charset=utf-8',
-          headers: { 'Cross-Origin-Resource-Policy': 'cross-origin' },
-          body: MOCK_RELAY_HTML
-        });
-      }
       return route.abort();
     });
     const mockRelayTrace = [];
-    const mockIframeMessages = [];
+    const mockRelayMessages = [];
     await context.exposeBinding('__sorMockRelayObserve', async (source, detail) => {
-      mockIframeMessages.push({
+      mockRelayMessages.push({
         frameUrl: source.frame.url(),
         pageUrl: source.page.url(),
         ...detail
@@ -173,7 +145,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
         return true;
       }, packet.payload)));
     });
-    await context.addInitScript(() => {
+    await context.addInitScript((mockRelayHtml) => {
       if (window.top !== window) return;
       const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
       if (!descriptor?.get || !descriptor?.set) {
@@ -190,18 +162,44 @@ const MOCK_RELAY_HTML = `<!doctype html>
             try {
               const target = new URL(String(value), window.location.href);
               if (target.hostname === 'vdo.socialstream.ninja') {
-                target.protocol = window.location.protocol;
-                target.hostname = window.location.hostname;
-                target.port = window.location.port;
-                target.pathname = '/__mock-vdo-relay/';
-                return descriptor.set.call(this, target.href);
+                // Use srcdoc instead of a network URL: Chromium's isolated test profile
+                // has been turning even intercepted relay navigations into chrome-error.
+                this.dataset.sorMockRelayPush = target.searchParams.get('push') || '';
+                this.dataset.sorMockRelayRoom = target.searchParams.get('room') || '';
+                this.removeAttribute('src');
+                this.srcdoc = mockRelayHtml;
+                return;
               }
             } catch (_) {}
           }
           return descriptor.set.call(this, value);
         }
       });
-    });
+
+      // The mock frame posts the outbound relay envelope to its parent. Forward it
+      // through the test relay binding, then deliver to matching session frames.
+      window.addEventListener('message', event => {
+        const frame = document.getElementById('dock-relay');
+        if (!frame?.contentWindow || event.source !== frame.contentWindow) return;
+        const packet = event.data?.__sorMockRelayOutbound;
+        if (!packet) return;
+        window.__sorMockRelayObserve({
+          sourceIsRelayFrame: true,
+          origin: event.origin,
+          dataType: typeof event.data,
+          keys: event.data && typeof event.data === 'object' ? Object.keys(event.data) : [],
+          hasOverlayPayload: Boolean(packet.payload),
+          room: packet.room
+        }).catch(error => console.error('[SoR mock relay observer]', error));
+        if (typeof window.__sorMockRelayPublish !== 'function') {
+          console.error('[SoR mock relay] publish binding is unavailable in the parent page');
+          return;
+        }
+        window.__sorMockRelayPublish(packet).catch(error => {
+          console.error('[SoR mock relay] publish failed', error);
+        });
+      });
+    }, MOCK_RELAY_HTML);
 
     const page = await context.newPage();
     const errors = [];
@@ -586,7 +584,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
         hasRelayObserver: typeof window.__sorMockRelayObserve,
         hasRelayPublisher: typeof window.__sorMockRelayPublish
       })).catch(e => ({ inspectError: e.message }));
-      throw new Error(`${error.message}\nMock iframe messages: ${JSON.stringify(mockIframeMessages)}\nMock relay trace: ${JSON.stringify(mockRelayTrace)}\nIframe state: ${JSON.stringify(iframeState)}\nDock state: ${JSON.stringify(dockState)}`);
+      throw new Error(`${error.message}\nMock relay messages: ${JSON.stringify(mockRelayMessages)}\nMock relay trace: ${JSON.stringify(mockRelayTrace)}\nIframe state: ${JSON.stringify(iframeState)}\nDock state: ${JSON.stringify(dockState)}`);
     }
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 1,
       'A Capture test message must arrive once in the separate SoR CHAT dock');
