@@ -14,6 +14,8 @@ const TOKEN_KEY = 'twitch.token';
 const LOCAL_TOKEN_SOURCE = 'sor-local-server';
 const CLIENT_ID_KEY = 'twitch.clientId';
 const CHANNEL_KEY = 'twitch.channel';
+const TWITCH_BADGE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const TWITCH_BADGE_RETRY_TTL_MS = 60 * 1000;
 
 const LEGACY_SHARED_CLIENT_ID = 'sjjsgy1sgzxmy346tdkghbyz4gtx0k';
 const TWITCH_SCOPES = [
@@ -63,6 +65,10 @@ export class TwitchPlugin extends BasePlugin {
     this.client = null;
     this.connectionAttempt = 0;
     this.channelUserId = null;
+    this.badgeCatalog = null;
+    this.badgeCatalogChannelId = null;
+    this.badgeCatalogExpiresAt = 0;
+    this.badgeCatalogPromise = null;
     this.chatClient = null;
     this.chatClientOffHandlers = [];
   }
@@ -391,6 +397,9 @@ export class TwitchPlugin extends BasePlugin {
 
       await this.resolveChannelUserId(channelName, attempt);
       if (attempt !== this.connectionAttempt) return;
+      this.ensureTwitchBadgeCatalog().catch((error) => {
+        this.debugLog('Twitch badge catalogue warmup failed', { error: error?.message || error });
+      });
       if (this.emotes) {
         const context = this.buildEmoteContext(channelName);
         await this.emotes.prepareChannel(context).catch(() => {});
@@ -668,9 +677,148 @@ export class TwitchPlugin extends BasePlugin {
     this.reportError(error);
   }
 
+  async ensureTwitchBadgeCatalog() {
+    const channelId = this.channelUserId ? String(this.channelUserId) : '';
+    if (
+      this.badgeCatalog &&
+      this.badgeCatalogChannelId === channelId &&
+      Date.now() < this.badgeCatalogExpiresAt
+    ) {
+      return this.badgeCatalog;
+    }
+    if (this.badgeCatalogPromise) return this.badgeCatalogPromise;
+
+    const accessToken = this.token?.accessToken;
+    const clientId = storage.get(CLIENT_ID_KEY, '');
+    if (!accessToken || !clientId) return new Map();
+
+    const requestBadgeSets = async (endpoint) => {
+      const response = await fetch(endpoint, {
+        headers: {
+          'Client-Id': clientId,
+          Authorization: `Bearer ${accessToken}`,
+          Accept: 'application/json'
+        },
+        cache: 'no-store'
+      });
+      if (!response.ok) {
+        throw new Error(`Twitch badge lookup failed (${response.status}).`);
+      }
+      const result = await response.json().catch(() => null);
+      if (!result || !Array.isArray(result.data)) {
+        throw new Error('Twitch returned an invalid badge catalogue.');
+      }
+      return result.data;
+    };
+
+    const load = async () => {
+      let failures = 0;
+      const globalResult = await requestBadgeSets('https://api.twitch.tv/helix/chat/badges/global')
+        .then((data) => ({ data }))
+        .catch((error) => {
+          failures += 1;
+          this.debugLog('Global Twitch badge lookup failed', { error: error?.message || error });
+          return { data: [] };
+        });
+      const channelResult = channelId
+        ? await requestBadgeSets(`https://api.twitch.tv/helix/chat/badges?broadcaster_id=${encodeURIComponent(channelId)}`)
+            .then((data) => ({ data }))
+            .catch((error) => {
+              failures += 1;
+              this.debugLog('Channel Twitch badge lookup failed', { error: error?.message || error });
+              return { data: [] };
+            })
+        : { data: [] };
+
+      const catalog = new Map();
+      const addSets = (sets) => {
+        sets.forEach((set) => {
+          if (!set || typeof set.set_id !== 'string' || !Array.isArray(set.versions)) return;
+          set.versions.forEach((version) => {
+            if (!version || version.id === undefined || version.id === null) return;
+            const url = version.image_url_2x || version.image_url_1x || version.image_url_4x;
+            if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return;
+            catalog.set(`${set.set_id}/${String(version.id)}`, {
+              setId: set.set_id,
+              version: String(version.id),
+              url,
+              title: version.title || version.description || set.set_id,
+              description: version.description || ''
+            });
+          });
+        });
+      };
+
+      addSets(globalResult.data);
+      // Channel artwork overrides a global set only when the exact set/version key overlaps.
+      addSets(channelResult.data);
+
+      this.badgeCatalog = catalog;
+      this.badgeCatalogChannelId = channelId;
+      this.badgeCatalogExpiresAt = Date.now() + (failures ? TWITCH_BADGE_RETRY_TTL_MS : TWITCH_BADGE_CACHE_TTL_MS);
+      return catalog;
+    };
+
+    this.badgeCatalogPromise = load().finally(() => {
+      this.badgeCatalogPromise = null;
+    });
+    return this.badgeCatalogPromise;
+  }
+
+  async decorateTwitchBadges(payload) {
+    if (!payload || (payload.platform || payload.type) !== 'twitch') return;
+
+    const rawTags = payload.raw?.tags || payload.raw?.userstate || {};
+    const badgeSource = payload.badges || rawTags.badges;
+    let entries = [];
+    if (typeof badgeSource === 'string') {
+      entries = badgeSource.split(',').map((entry) => {
+        const separator = entry.indexOf('/');
+        return separator > 0
+          ? [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()]
+          : null;
+      }).filter((entry) => entry && entry[0] && entry[1]);
+    } else if (badgeSource && typeof badgeSource === 'object' && !Array.isArray(badgeSource)) {
+      entries = Object.entries(badgeSource).filter(([setId, version]) =>
+        Boolean(setId) && version !== undefined && version !== null && String(version).length
+      );
+    }
+    if (!entries.length) {
+      payload.chatbadges = [];
+      return;
+    }
+
+    const badgeInfo = payload.badgeInfo || rawTags['badge-info'] || {};
+    const catalog = await this.ensureTwitchBadgeCatalog();
+    const resolvedBadges = [];
+    entries.forEach(([setId, version]) => {
+      const resolved = catalog.get(`${setId}/${String(version)}`);
+      if (!resolved) return;
+      const months = badgeInfo && typeof badgeInfo === 'object' ? badgeInfo[setId] : null;
+      const title = months ? `${resolved.title} · ${months} months` : resolved.title;
+      resolvedBadges.push({
+        type: 'image',
+        setId: resolved.setId,
+        version: resolved.version,
+        url: resolved.url,
+        alt: title,
+        title
+      });
+    });
+    payload.chatbadges = resolvedBadges;
+  }
+
   async publishWithDecorations(payload, { channel, overrides = {}, rawMessage = '', silent = true, note = null } = {}) {
     if (!payload) {
       return;
+    }
+
+    if ((payload.platform || payload.type) === 'twitch') {
+      try {
+        await this.decorateTwitchBadges(payload);
+      } catch (error) {
+        this.debugLog('Twitch badge rendering data unavailable', { error: error?.message || error });
+      }
     }
 
     if (typeof rawMessage === 'string' && rawMessage.length) {

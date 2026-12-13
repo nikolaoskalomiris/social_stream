@@ -184,38 +184,70 @@ function ensureNumber(value, fallback = null) {
   return Number.isFinite(parsed) ? parsed : fallback;
 }
 
-function extractBadgeMap(tags) {
-  if (!tags) {
+function parseTwitchTagMap(value) {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return { ...value };
+  }
+  if (typeof value !== 'string' || !value) {
     return {};
   }
-  const { badges } = tags;
-  if (!badges || typeof badges !== 'object') {
-    return {};
-  }
-  return { ...badges };
+  const result = {};
+  value.split(',').forEach((entry) => {
+    const separator = entry.indexOf('/');
+    if (separator <= 0) return;
+    const key = entry.slice(0, separator).trim();
+    const version = entry.slice(separator + 1).trim();
+    if (key && version) result[key] = version;
+  });
+  return result;
 }
 
-const BADGE_LABELS = {
-  broadcaster: '📡',
-  moderator: '🛡️',
-  vip: '💎',
-  subscriber: '⭐',
-  premium: '👑',
-  turbo: '⚡',
-  partner: '✓',
-  staff: '🔧',
-  admin: '🔑'
-};
+function extractBadgeMap(tags) {
+  return parseTwitchTagMap(tags?.badges);
+}
 
-function badgeMapToChatBadges(badgeMap) {
-  const result = [];
-  for (const key of Object.keys(badgeMap)) {
-    const label = BADGE_LABELS[key];
-    if (label) {
-      result.push({ type: 'text', text: label });
-    }
+function extractBadgeInfo(tags) {
+  return parseTwitchTagMap(tags?.['badge-info']);
+}
+
+const TWITCH_DEFAULT_NAME_COLORS = [
+  '#FF0000', '#0000FF', '#008000', '#B22222', '#FF7F50',
+  '#9ACD32', '#FF4500', '#2E8B57', '#DAA520', '#D2691E',
+  '#5F9EA0', '#1E90FF', '#FF69B4', '#8A2BE2', '#00FF7F'
+];
+
+function isTagEnabled(value) {
+  return value === true || value === 1 || value === '1' || value === 'true';
+}
+
+function resolveTwitchNameColor(tags, fallbackIdentity) {
+  const supplied = tags?.color;
+  if (typeof supplied === 'string' && /^#[0-9a-f]{6}$/i.test(supplied)) {
+    return supplied.toUpperCase();
   }
-  return result;
+
+  const identity = String(
+    tags?.['user-id'] || tags?.username || tags?.login || fallbackIdentity || 'viewer'
+  ).toLowerCase();
+  let hash = 0;
+  for (let i = 0; i < identity.length; i += 1) {
+    hash = (31 * hash + identity.charCodeAt(i)) >>> 0;
+  }
+  return TWITCH_DEFAULT_NAME_COLORS[hash % TWITCH_DEFAULT_NAME_COLORS.length];
+}
+
+function getTwitchIdentityFields(tags, fallbackIdentity) {
+  const badges = extractBadgeMap(tags);
+  return {
+    nameColor: resolveTwitchNameColor(tags, fallbackIdentity),
+    badges,
+    badgeInfo: extractBadgeInfo(tags),
+    isModerator: isTagEnabled(tags?.mod) || Boolean(badges.moderator),
+    isOwner: Boolean(badges.broadcaster),
+    isSubscriber: isTagEnabled(tags?.subscriber) || Boolean(badges.subscriber),
+    isVip: isTagEnabled(tags?.vip) || Boolean(badges.vip),
+    userId: tags?.['user-id'] || null
+  };
 }
 
 export function createTwitchChatClient(options = {}) {
@@ -389,7 +421,7 @@ export function createTwitchChatClient(options = {}) {
     const messageText = getTwitchMessageText(message);
     const sanitizedMessage = formatters.sanitize(messageText);
     const gifUrl = getTwitchGifUrl(tags, message);
-    const badgeMap = extractBadgeMap(tags);
+    const identityFields = getTwitchIdentityFields(tags, twitchLogin || displayName);
     const normalizedType = messageType || tags?.['message-type'] || null;
     const event = tags?.bits
       ? 'bits'
@@ -406,14 +438,12 @@ export function createTwitchChatClient(options = {}) {
       contentimg: gifUrl,
       chatimg: formatters.avatarUrl(twitchLogin || displayName),
       timestamp: Number(tags?.['tmi-sent-ts'] || formatters.now()),
-      chatbadges: badgeMapToChatBadges(badgeMap),
+      chatbadges: [],
+      ...identityFields,
       hasDonation: tags?.bits ? (parseInt(tags.bits) === 1 ? '1 bit' : `${tags.bits} bits`) : '',
       bits: ensureNumber(tags?.bits, 0),
       ...(tags?.bits ? { donoValue: ensureNumber(tags.bits, 0) / 100 } : {}),
-      isModerator: tags?.mod === true || tags?.mod === '1' || Boolean(badgeMap?.moderator),
-      isOwner: Boolean(badgeMap?.broadcaster),
-      isSubscriber: Boolean(badgeMap?.subscriber),
-      userId: tags?.['user-id'] || null,
+      username: twitchLogin || '',
       event,
       isSelf: Boolean(isSelf),
       rawMessage: typeof messageText === 'string' ? messageText : '',
@@ -446,6 +476,8 @@ export function createTwitchChatClient(options = {}) {
       chatmessage: sanitizedMessage,
       chatimg: formatters.avatarUrl(twitchLogin || displayName),
       timestamp: Number(userstate?.['tmi-sent-ts'] || formatters.now()),
+      ...getTwitchIdentityFields(userstate, twitchLogin || displayName),
+      chatbadges: [],
       hasDonation: '',
       event: eventType || 'new_subscriber',
       months: cumulative,
@@ -470,6 +502,8 @@ export function createTwitchChatClient(options = {}) {
       chatname: displayName,
       username: twitchLogin || '',
       userId: userstate?.['user-id'] || null,
+      ...getTwitchIdentityFields(userstate, twitchLogin || displayName),
+      chatbadges: [],
       chatmessage: formatters.sanitize(noticeText),
       chatimg: formatters.avatarUrl(twitchLogin || displayName),
       timestamp: Number(userstate?.['tmi-sent-ts'] || formatters.now()),
@@ -500,6 +534,8 @@ export function createTwitchChatClient(options = {}) {
       chatmessage: formatters.sanitize(summary),
       chatimg: anonymous ? '' : formatters.avatarUrl(gifterLogin || gifter),
       timestamp: Number(userstate?.['tmi-sent-ts'] || formatters.now()),
+      ...getTwitchIdentityFields(anonymous ? {} : userstate, gifterLogin || gifter),
+      chatbadges: [],
       event: 'subscription_gift',
       hasDonation: `${gifter} gifted a sub to ${recipient}`,
       raw: { channel: channelName, recipient, userstate }
@@ -554,6 +590,8 @@ export function createTwitchChatClient(options = {}) {
       chatmessage: sanitizedMessage,
       chatimg: login ? formatters.avatarUrl(login) : formatters.avatarUrl(displayName),
       timestamp: Number(userstate?.['tmi-sent-ts'] || formatters.now()),
+      ...getTwitchIdentityFields(userstate, login || displayName),
+      chatbadges: [],
       hasDonation: userstate?.bits ? (parseInt(userstate.bits) === 1 ? '1 bit' : `${userstate.bits} bits`) : '',
       bits: ensureNumber(userstate?.bits, 0),
       donoValue: ensureNumber(userstate?.bits, 0) / 100,

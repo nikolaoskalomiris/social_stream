@@ -5,7 +5,11 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
 
 (async () => {
   const twitchPluginSource = fs.readFileSync('lite/plugins/twitchPlugin.js', 'utf8');
+  const youtubePluginSource = fs.readFileSync('lite/plugins/youtubePlugin.js', 'utf8');
+  const twitchChatSource = fs.readFileSync('providers/twitch/chatClient.js', 'utf8');
   const appSource = fs.readFileSync('lite/app.js', 'utf8');
+  const styleSource = fs.readFileSync('lite/styles.css', 'utf8');
+  const indexSource = fs.readFileSync('lite/index.html', 'utf8');
   assert.ok(
     appSource.includes("updateSessionStatus('Twitch authorization completed.', 'success');"),
     'Twitch authorization completion notice should be concise'
@@ -22,6 +26,26 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     !appSource.includes('YouTube authorization completed. Checking your live broadcast...'),
     'YouTube completion notice must not include unnecessary follow-up text'
   );
+  assert.match(indexSource, /fonts\\.googleapis\\.com\\/css2\\?family=Inter:wght@400;500;600;700&display=swap/,
+    'The shared chat font must load Inter weights 400–700');
+  assert.ok(!/Oxanium/i.test(indexSource) && !/Oxanium/i.test(styleSource),
+    'Oxanium must not be used by the shared chat UI');
+  assert.ok(twitchChatSource.includes('nameColor: resolveTwitchNameColor('),
+    'Twitch IRC name colours and deterministic fallbacks must be normalized');
+  assert.ok(twitchChatSource.includes('badgeInfo: extractBadgeInfo(tags)'),
+    'Twitch badge-info metadata must be retained');
+  assert.ok(twitchPluginSource.includes('/helix/chat/badges/global') && twitchPluginSource.includes('/helix/chat/badges?broadcaster_id='),
+    'Twitch must resolve official global and channel badge catalogues');
+  assert.ok(twitchPluginSource.includes('image_url_2x') && twitchPluginSource.includes('decorateTwitchBadges(payload)'),
+    'Twitch badge versions must resolve to official image URLs');
+  assert.ok(youtubePluginSource.includes('isVerified: !!author.isVerified') && youtubePluginSource.includes("role: 'verified'"),
+    'YouTube verified status must be retained and rendered as a semantic role');
+  assert.ok(appSource.includes("heading.textContent = 'SoR CHAT'") && appSource.includes('visibleEntries.reverse();'),
+    'The activity pop-out must present a chronological SoR CHAT view');
+  assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
+    'Platform role badges must render before usernames');
+  assert.ok(styleSource.includes('body.activity-popout .activity-item__message img') && styleSource.includes('font-size: 14px;'),
+    'The SoR CHAT view must use compact message typography and inline emote sizing');
   assert.doesNotMatch(
     twitchPluginSource,
     /force_verify\s*:/,
@@ -242,6 +266,9 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.screenshot({ path: 'artifacts/lite-review/guide-mobile.png', fullPage: true });
     await page.goto('http://127.0.0.1:4249/lite/index.html?view=activity');
     await page.waitForFunction(() => document.body.classList.contains('activity-popout'));
+    assert.equal(await page.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await page.title(), 'SoR CHAT — State Of Reason');
+    assert.ok((await page.locator('#activity-log').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
     assert.equal(await page.locator('#session').isVisible(), false);
     assert.equal(await page.locator('.source-card').count(), 0);
     const obs = await context.newPage();

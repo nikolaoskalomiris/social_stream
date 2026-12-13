@@ -411,10 +411,41 @@ const BADGE_FLAG_LABELS = {
   mod: 'Moderator',
   vip: 'VIP',
   subscriber: 'Subscriber',
+  member: 'Channel member',
+  sponsor: 'Channel member',
   founder: 'Founder',
-  broadcaster: 'Host',
-  staff: 'Staff'
+  broadcaster: 'Channel owner',
+  owner: 'Channel owner',
+  verified: 'Verified',
+  partner: 'Partner',
+  turbo: 'Turbo',
+  bits: 'Bits',
+  staff: 'Staff',
+  admin: 'Administrator'
 };
+
+const BADGE_ROLE_META = {
+  owner: { label: 'Channel owner', symbol: '♛' },
+  moderator: { label: 'Moderator', symbol: '◆' },
+  vip: { label: 'VIP', symbol: '♦' },
+  subscriber: { label: 'Subscriber', symbol: '★' },
+  member: { label: 'Channel member', symbol: '★' },
+  founder: { label: 'Founder', symbol: '★' },
+  verified: { label: 'Verified channel', symbol: '✓' },
+  partner: { label: 'Partner', symbol: '✓' },
+  turbo: { label: 'Turbo', symbol: 'ϟ' },
+  bits: { label: 'Bits', symbol: '◆' },
+  staff: { label: 'Staff', symbol: '◆' },
+  admin: { label: 'Administrator', symbol: '◆' }
+};
+
+function normalizeBadgeRole(role) {
+  const value = String(role || '').toLowerCase();
+  if (value === 'broadcaster') return 'owner';
+  if (value === 'mod') return 'moderator';
+  if (value === 'sponsor') return 'member';
+  return value;
+}
 
 const activityEntries = [];
 const activityById = new Map();
@@ -928,9 +959,15 @@ function shouldDisplayEntry(entry) {
 
 function renderActivity() {
   if (!elements.activityLog) return;
+  const previousScrollTop = elements.activityLog.scrollTop;
+  const wasFollowingBottom = isActivityPopoutView &&
+    (elements.activityLog.scrollHeight - previousScrollTop - elements.activityLog.clientHeight <= 32);
   elements.activityLog.innerHTML = '';
 
   const visibleEntries = activityEntries.filter(shouldDisplayEntry);
+  if (isActivityPopoutView) {
+    visibleEntries.reverse();
+  }
 
   if (!visibleEntries.length) {
     const empty = document.createElement('p');
@@ -938,9 +975,12 @@ function renderActivity() {
     empty.textContent = activityState.filters.donationsOnly
       ? 'No donations to show. Turn off Donations only to see all messages.'
       : isActivityPopoutView
-        ? 'Waiting for messages. Keep the main Lite page open and a source connected.'
+        ? 'Waiting for chat messages. Keep SoR Capture open and a source connected.'
         : 'No messages yet. Connect a source or send a test message above.';
     elements.activityLog.appendChild(empty);
+    if (isActivityPopoutView && wasFollowingBottom) {
+      elements.activityLog.scrollTop = elements.activityLog.scrollHeight;
+    }
     return;
   }
 
@@ -954,6 +994,9 @@ function renderActivity() {
   });
 
   elements.activityLog.appendChild(fragment);
+  if (isActivityPopoutView) {
+    elements.activityLog.scrollTop = wasFollowingBottom ? elements.activityLog.scrollHeight : previousScrollTop;
+  }
 }
 
 function buildActivityNode(entry) {
@@ -1003,6 +1046,11 @@ function buildActivityNode(entry) {
   const headline = document.createElement('div');
   headline.className = 'activity-item__headline';
 
+  const badgeContainer = renderBadgeElements(payload);
+  if (badgeContainer) {
+    headline.appendChild(badgeContainer);
+  }
+
   const name = document.createElement('span');
   name.className = 'activity-item__name';
   name.textContent = payload.chatname || 'Unknown';
@@ -1010,11 +1058,6 @@ function buildActivityNode(entry) {
     name.style.color = payload.nameColor;
   }
   headline.appendChild(name);
-
-  const badgeContainer = renderBadgeElements(payload);
-  if (badgeContainer) {
-    headline.appendChild(badgeContainer);
-  }
 
   body.appendChild(headline);
 
@@ -1132,38 +1175,52 @@ function createAvatarNode(payload, fallbackIcon) {
 
 function renderBadgeElements(payload) {
   const nodes = [];
+  const renderedRoles = new Set();
+  const renderedSets = new Set();
 
   if (Array.isArray(payload.chatbadges)) {
     payload.chatbadges.forEach((badge) => {
       const node = createBadgeNode(badge);
-      if (node) {
-        nodes.push(node);
-      }
+      if (!node) return;
+      nodes.push(node);
+      if (badge?.type === 'role') renderedRoles.add(normalizeBadgeRole(badge.role));
+      if (badge?.setId) renderedSets.add(String(badge.setId));
     });
   }
 
-  const flags = [];
-  if (payload.badges && typeof payload.badges === 'object') {
-    Object.keys(payload.badges).forEach((flag) => flags.push(flag));
-  }
-  if (payload.vip) {
-    flags.push('vip');
-  }
+  const roleFlags = new Set();
+  const addRole = (role) => {
+    const normalized = normalizeBadgeRole(role);
+    if (!BADGE_ROLE_META[normalized] || renderedRoles.has(normalized)) return;
+    const aliases = normalized === 'owner'
+      ? ['broadcaster']
+      : normalized === 'member'
+        ? ['subscriber', 'member', 'sponsor']
+        : normalized === 'moderator'
+          ? ['moderator', 'mod']
+          : [normalized];
+    if (payload.type === 'twitch' && aliases.some((setId) => renderedSets.has(setId))) return;
+    roleFlags.add(normalized);
+  };
 
-  const uniqueFlags = Array.from(new Set(flags));
-  uniqueFlags.forEach((flag) => {
-    const label = BADGE_FLAG_LABELS[flag];
-    if (label) {
-      const flagChip = document.createElement('span');
-      flagChip.className = 'activity-item__badge-flag';
-      flagChip.textContent = label;
-      nodes.push(flagChip);
-    }
+  if (payload.badges && typeof payload.badges === 'object' && !Array.isArray(payload.badges)) {
+    Object.entries(payload.badges).forEach(([flag, value]) => {
+      if (value !== false && value !== null && value !== undefined && String(value) !== '0') addRole(flag);
+    });
+  }
+  if (payload.isOwner) addRole('owner');
+  if (payload.isModerator) addRole('moderator');
+  if (payload.isVip) addRole('vip');
+  if (payload.isSubscriber) addRole('subscriber');
+  if (payload.isMember) addRole('member');
+  if (payload.isVerified) addRole('verified');
+
+  roleFlags.forEach((role) => {
+    const node = createBadgeNode({ type: 'role', role });
+    if (node) nodes.push(node);
   });
 
-  if (!nodes.length) {
-    return null;
-  }
+  if (!nodes.length) return null;
 
   const container = document.createElement('div');
   container.className = 'activity-item__badges';
@@ -1191,6 +1248,17 @@ function createBadgeNode(badge) {
   }
 
   if (typeof badge === 'object') {
+    if (badge.type === 'role' && badge.role) {
+      const role = normalizeBadgeRole(badge.role);
+      const roleMeta = BADGE_ROLE_META[role];
+      if (!roleMeta) return null;
+      const marker = document.createElement('span');
+      marker.className = `activity-item__badge-role activity-item__badge-role--${role}`;
+      marker.textContent = roleMeta.symbol;
+      marker.title = badge.label || roleMeta.label;
+      marker.setAttribute('aria-label', marker.title);
+      return marker;
+    }
     if (badge.url || badge.image) {
       const safeBadgeSrc = sanitizeRenderableUrl(badge.url || badge.image, { allowDataImage: true, allowRelative: true });
       if (!safeBadgeSrc) {
@@ -1200,6 +1268,7 @@ function createBadgeNode(badge) {
       img.className = 'activity-item__badge';
       img.src = safeBadgeSrc;
       img.alt = badge.alt || 'Badge';
+      img.title = badge.title || badge.alt || 'Badge';
       img.loading = 'lazy';
       img.decoding = 'async';
       return img;
@@ -1241,19 +1310,6 @@ function buildChipRow(payload) {
 
   if (payload.private) {
     chips.push({ className: 'activity-chip activity-chip--flag', label: 'Private' });
-  }
-
-  if (payload.vip && !chips.some((chip) => chip.label === 'VIP')) {
-    chips.push({ className: 'activity-chip activity-chip--flag', label: 'VIP' });
-  }
-
-  if (payload.badges && typeof payload.badges === 'object') {
-    Object.keys(payload.badges).forEach((flag) => {
-      const label = BADGE_FLAG_LABELS[flag];
-      if (label && !chips.some((chip) => chip.label === label)) {
-        chips.push({ className: 'activity-chip activity-chip--flag', label });
-      }
-    });
   }
 
   if (!chips.length) {
@@ -1645,15 +1701,15 @@ function applyActivityPopoutLayout() {
 
   const layout = document.querySelector('main.layout');
   if (layout) {
-    layout.setAttribute('data-view', 'activity');
+    layout.setAttribute('data-view', 'chat');
   }
 
   const heading = document.getElementById('activity-heading');
   if (heading) {
-    heading.textContent = 'Activity Feed';
+    heading.textContent = 'SoR CHAT';
   }
 
-  document.title = 'Social Stream Ninja Lite - Activity Feed';
+  document.title = 'SoR CHAT — State Of Reason';
 }
 
 function pickRandom(list) {

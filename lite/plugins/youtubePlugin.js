@@ -1196,6 +1196,7 @@ export class YoutubePlugin extends BasePlugin {
       isModerator: !!author.isChatModerator,
       isOwner: !!author.isChatOwner,
       isMember: !!author.isChatSponsor,
+      isVerified: !!author.isVerified,
       event: this.resolveEvent(snippet),
       previewText: rawMessage,
       raw: item
@@ -1420,13 +1421,16 @@ export class YoutubePlugin extends BasePlugin {
     const badges = [];
 
     if (author?.isChatOwner) {
-      badges.push({ type: 'text', text: '👑' });
+      badges.push({ type: 'role', role: 'owner', label: 'Channel owner' });
     }
     if (author?.isChatModerator) {
-      badges.push({ type: 'text', text: '🛡️' });
+      badges.push({ type: 'role', role: 'moderator', label: 'Moderator' });
     }
-    if ((author && author.isChatSponsor) || includeMemberBadge) {
-      badges.push({ type: 'text', text: '⭐' });
+    if (author?.isChatSponsor || includeMemberBadge) {
+      badges.push({ type: 'role', role: 'member', label: 'Channel member' });
+    }
+    if (author?.isVerified) {
+      badges.push({ type: 'role', role: 'verified', label: 'Verified channel' });
     }
 
     return badges;

@@ -1392,3 +1392,285 @@ body.obs-dock .field {
   font-weight: 500;
   letter-spacing: 0.045em;
 }
+
+
+/* SoR CHAT: compact unified chat dock. All providers share Inter metrics and message rhythm. */
+body.activity-popout {
+  min-height: 100vh;
+  padding: 0;
+  background: #18181B;
+  color: #EFEFF1;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+body.activity-popout main.layout {
+  width: 100%;
+  max-width: none;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  gap: 0;
+}
+
+body.activity-popout #activity {
+  flex: 1;
+  min-height: 100vh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+body.activity-popout #activity .card__header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  min-height: 42px;
+  margin: 0;
+  padding: 7px 10px;
+  background: #202124;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+body.activity-popout #activity-heading {
+  margin: 0;
+  color: #EFEFF1;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+}
+
+body.activity-popout .activity__controls {
+  gap: 6px;
+}
+
+body.activity-popout .activity__controls .btn,
+body.activity-popout .activity-toggle {
+  min-height: 26px;
+  font-family: inherit;
+  font-size: 0.68rem;
+}
+
+body.activity-popout .activity__log {
+  min-height: calc(100vh - 42px);
+  max-height: none;
+  padding: 8px 9px;
+  border: 0;
+  border-radius: 0;
+  background: #18181B;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #EFEFF1;
+  font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+body.activity-popout .activity-empty {
+  margin: auto;
+  padding: 1rem;
+  color: #ADADB8;
+  font-size: 0.82rem;
+}
+
+body.activity-popout .activity-item {
+  display: block;
+  flex: 0 0 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+body.activity-popout .activity-item::before { display: none; }
+body.activity-popout .activity-item__avatar { display: none; }
+
+body.activity-popout .activity-item__body {
+  display: block;
+  min-width: 0;
+}
+
+body.activity-popout .activity-item__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  margin: 0 4px 0 0;
+  vertical-align: baseline;
+  opacity: 0.82;
+}
+
+body.activity-popout .activity-item__platform-icon {
+  width: 13px;
+  height: 13px;
+  border-radius: 3px;
+  vertical-align: -2px;
+}
+
+body.activity-popout .activity-item__platform,
+body.activity-popout .activity-item__time { display: none; }
+
+body.activity-popout .activity-item__headline {
+  display: inline;
+  white-space: normal;
+  vertical-align: baseline;
+}
+
+body.activity-popout .activity-item__badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 4px 0 0;
+  vertical-align: -3px;
+}
+
+body.activity-popout .activity-item__name {
+  display: inline;
+  margin: 0 3px 0 0;
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: 700;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+
+body.activity-popout .activity-item__badge {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
+.activity-item__badge-role {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #EFEFF1;
+  font-family: "Inter", sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.activity-item__badge-role--owner { background: #F5C451; color: #242424; }
+.activity-item__badge-role--moderator { background: #2E8B57; color: #FFFFFF; }
+.activity-item__badge-role--vip { background: #9146FF; color: #FFFFFF; }
+.activity-item__badge-role--subscriber,
+.activity-item__badge-role--member,
+.activity-item__badge-role--founder { background: #6D4AA8; color: #FFFFFF; }
+.activity-item__badge-role--verified { background: #3EA6FF; color: #FFFFFF; border-radius: 50%; }
+.activity-item__badge-role--partner { background: #6441A5; color: #FFFFFF; }
+
+body.activity-popout .activity-item__subtitle {
+  display: inline;
+  margin: 0 0 0 5px;
+  color: #ADADB8;
+  font-family: inherit;
+  font-size: 0.88em;
+  line-height: inherit;
+}
+
+body.activity-popout .activity-item__chips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0 0 0 5px;
+  vertical-align: middle;
+}
+
+body.activity-popout .activity-chip {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-family: inherit;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+body.activity-popout .activity-item__message {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  color: #EFEFF1;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+body.activity-popout .activity-item__message img {
+  display: inline-block;
+  max-width: none;
+  max-height: 1.65em;
+  width: auto;
+  height: 1.65em;
+  margin: 0 1px;
+  object-fit: contain;
+  vertical-align: -0.38em;
+}
+
+body.activity-popout .activity-item__message img.kick-sticker {
+  max-height: 5em;
+  height: auto;
+  vertical-align: middle;
+}
+
+body.activity-popout .activity-item__media {
+  display: inline-block;
+  width: auto;
+  max-width: min(180px, 45%);
+  max-height: 64px;
+  margin: 2px 0 2px 6px;
+  vertical-align: middle;
+  border: 0;
+  background: transparent;
+}
+
+body.activity-popout .activity-item[data-event-type="bits"],
+body.activity-popout .activity-item[data-event-type="cheer"],
+body.activity-popout .activity-item[data-event-type="new_subscriber"],
+body.activity-popout .activity-item[data-event-type="resub"],
+body.activity-popout .activity-item[data-event-type="subscription_gift"],
+body.activity-popout .activity-item[data-event-type="raid"],
+body.activity-popout .activity-item[data-event-type="host"] {
+  margin: 2px 0;
+  padding: 5px 7px;
+  border-left: 2px solid rgba(145, 70, 255, 0.8);
+  background: rgba(145, 70, 255, 0.08);
+}
+
+body.activity-popout .activity-item[data-event-type="superchat"],
+body.activity-popout .activity-item[data-event-type="supersticker"],
+body.activity-popout .activity-item[data-event-type="sponsorship"],
+body.activity-popout .activity-item[data-event-type="membermilestone"],
+body.activity-popout .activity-item[data-event-type="giftpurchase"],
+body.activity-popout .activity-item[data-event-type="giftredemption"] {
+  margin: 2px 0;
+  padding: 5px 7px;
+  border-left: 2px solid rgba(62, 166, 255, 0.85);
+  background: rgba(62, 166, 255, 0.08);
+}
+
+@media (max-width: 520px) {
+  body.activity-popout #activity .card__header {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  body.activity-popout .activity__controls { flex-wrap: wrap; }
+}
