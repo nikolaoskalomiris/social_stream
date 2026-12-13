@@ -7,6 +7,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
   const twitchPluginSource = fs.readFileSync('lite/plugins/twitchPlugin.js', 'utf8');
   const youtubePluginSource = fs.readFileSync('lite/plugins/youtubePlugin.js', 'utf8');
   const twitchChatSource = fs.readFileSync('providers/twitch/chatClient.js', 'utf8');
+  const bundledTmiSource = fs.readFileSync('shared/vendor/tmi.js', 'utf8');
   const appSource = fs.readFileSync('lite/app.js', 'utf8');
   const styleSource = fs.readFileSync('lite/styles.css', 'utf8');
   const indexSource = fs.readFileSync('lite/index.html', 'utf8');
@@ -48,6 +49,16 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     'Ordinary Twitch messages must not render an unnecessary Chat event chip');
   assert.ok(appSource.includes("heading.textContent = 'SoR CHAT'") && appSource.includes('a.entry.timestamp - b.entry.timestamp'),
     'The SoR CHAT view must sort by source message timestamps');
+  assert.ok(appSource.includes("const explicitSessionId = (url.searchParams.get('session') || '').trim();") &&
+    appSource.includes("const storedSession = explicitSessionId || storage.get(sessionKey, '');"),
+    'An explicit dock session query must override per-dock local storage');
+  assert.ok(indexSource.includes('id="obs-chat-url"') && appSource.includes("{ fieldId: 'obs-chat-url', view: 'activity', includeSession: true }"),
+    'The OBS setup must expose a dedicated SoR CHAT dock URL with its session');
+  assert.ok(bundledTmiSource.includes('this.emits(["chat", "message"]') &&
+    bundledTmiSource.includes('this.emits(["action", "message"]'),
+    'Regression expectations must match the bundled tmi.js chat/action event pairs');
+  assert.ok(twitchPluginSource.includes('meta?.joined !== true') && twitchPluginSource.includes("this.log('Joined Twitch chat.'"),
+    'Twitch must not show Connected until the channel join is confirmed');
   assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
     'Platform role badges must render before usernames');
   assert.ok(styleSource.includes('body.activity-popout .activity-item__message img') && styleSource.includes('font-size: 14px;'),
@@ -106,12 +117,20 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.ok(initial.searchParams.has('nooutline'));
     assert.equal(await page.locator('#session-opt-sor-theme').isChecked(), true);
     assert.equal(await page.locator('#session-open').getAttribute('href'), initial.href);
+    const captureDockInitial = new URL(await page.locator('#obs-dock-url').inputValue());
+    const chatDockInitial = new URL(await page.locator('#obs-chat-url').inputValue());
+    assert.equal(captureDockInitial.searchParams.get('view'), 'dock');
+    assert.equal(chatDockInitial.searchParams.get('view'), 'activity');
+    assert.equal(captureDockInitial.searchParams.get('session'), initial.searchParams.get('session'));
+    assert.equal(chatDockInitial.searchParams.get('session'), initial.searchParams.get('session'));
     await page.locator('#session-options-toggle').click();
     await page.locator('#session-id').fill('fixture-session');
     await page.locator('#session-id').blur();
     assert.equal(await page.locator('#session-url').inputValue(), initial.href, 'Blur must not switch an active session');
     await page.locator('#session-apply').click();
     assert.equal(new URL(await page.locator('#session-url').inputValue()).searchParams.get('session'), 'fixture-session');
+    assert.equal(new URL(await page.locator('#obs-dock-url').inputValue()).searchParams.get('session'), 'fixture-session');
+    assert.equal(new URL(await page.locator('#obs-chat-url').inputValue()).searchParams.get('session'), 'fixture-session');
     await page.locator('#session-opt-transparent').check();
     const updated = new URL(await page.locator('#session-url').inputValue());
     assert.ok(updated.searchParams.has('transparent'));
@@ -162,6 +181,18 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       return results;
     });
     for (const result of reconnect) assert.deepEqual(result, { signedOutHidden: true, reconnectVisible: true, attempts: 1, connected: true });
+
+    const twitchJoinFlow = await page.evaluate(async () => {
+      const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
+      const plugin = new TwitchPlugin({ messenger: { getSessionId: () => 'fixture' } });
+      plugin.setState('connecting');
+      plugin.handleChatStatus({ status: 'connected', meta: { joined: false, channel: '#stateofreason' } });
+      const afterSocketConnect = plugin.state;
+      plugin.handleChatStatus({ status: 'connected', meta: { joined: true, channel: '#stateofreason' } });
+      return { afterSocketConnect, afterChannelJoin: plugin.state };
+    });
+    assert.deepEqual(twitchJoinFlow, { afterSocketConnect: 'connecting', afterChannelJoin: 'connected' },
+      'Twitch must show Connected only after the configured channel join succeeds');
 
     // Automatic YouTube discovery must not pulse the manual Connect button or
     // rewrite the existing "Waiting for broadcast" state on each interval.
@@ -275,8 +306,11 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Guide must fit mobile');
     assert.equal(await page.locator('h1').textContent(), 'SoR STREAM CONTROL · OBS setup');
     await page.screenshot({ path: 'artifacts/lite-review/guide-mobile.png', fullPage: true });
-    await page.goto('http://127.0.0.1:4249/lite/index.html?view=activity');
+    await page.evaluate(() => localStorage.setItem('ssn-lite::session.currentId', JSON.stringify('stale-local-session')));
+    await page.goto('http://127.0.0.1:4249/lite/index.html?view=activity&session=private-chat-fixture-session');
     await page.waitForFunction(() => document.body.classList.contains('activity-popout'));
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ssn-lite::session.currentId'))), 'private-chat-fixture-session',
+      'The explicit SoR CHAT URL session must override stale dock-local storage');
     assert.equal(await page.locator('#activity-heading').textContent(), 'SoR CHAT');
     assert.equal(await page.title(), 'SoR CHAT — State Of Reason');
     assert.ok((await page.locator('#activity-log').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));

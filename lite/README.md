@@ -29,7 +29,8 @@ For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.
 1. For local use, start the Node server from the repository root with `node scripts/sor-local-server.cjs`, then open `http://localhost:8080/lite/index.html?view=dock`. See **Local YouTube OAuth setup** below before signing in to YouTube.
 2. Generate or enter a session ID, then click **Save session ID** if you want to override the auto-generated value. Keep the session handy for the matching `dock.html` overlay URL.
 3. Sign in to YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
-4. Copy the generated `dock.html?session=YOUR_ID` URL into a second OBS Custom Browser Dock for private chat monitoring. Use a scene Browser Source only when you intentionally want the chat visible to viewers.
+4. In **Run entirely inside OBS**, add the generated **SoR Capture dock URL** (`view=dock`) as the first OBS Custom Browser Dock. Sign in and connect YouTube/Twitch in this dock.
+5. Add the generated **SoR CHAT dock URL** (`view=activity`) as a second Custom Browser Dock. Both URLs include the same explicit session ID; keep both docks loaded. The `dock.html?session=YOUR_ID` Chat Overlay Link is for an audience-facing scene Browser Source, not private monitoring.
 
 The overlay URL is visible and selectable if clipboard access is blocked. Overlay tweaks change that URL; copy it again into OBS after changing them. Session edits apply on **Save session ID** or Enter, not when leaving the input.
 
@@ -91,7 +92,8 @@ The default discovery interval is 5 seconds. Available options are 2, 3, 5, 10, 
 
 ## Current Limitations / Next Steps
 
-- The iframe bridge supplies overlay transport. An iframe load or a local Activity entry is not an acknowledgement from the destination overlay; verify delivery with a test message in the overlay itself.
+- The iframe bridge supplies overlay transport. A local Capture Activity entry is not an acknowledgement from SoR CHAT; verify that a Capture test message appears in the second dock.
+- SoR Capture and SoR CHAT dock URLs each carry the same `session` query parameter, so the two docks do not rely on sharing browser local storage.
 - The Twitch integration defaults to the authenticated channel unless a custom channel name is provided.
 - YouTube and Twitch refresh tokens are handled by the local SoR auth helper and remain stored server-side in `~/.config/sor-stream-control/`.
 - Kick depends on public metadata endpoints or the Social Stream Kick bridge cache to resolve chatroom IDs, so some channels may still need manual advanced overrides.

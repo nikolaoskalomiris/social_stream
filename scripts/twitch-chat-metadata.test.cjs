@@ -1,6 +1,11 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+
+const bundledTmiSource = fs.readFileSync(require.resolve('../shared/vendor/tmi.js'), 'utf8');
+assert.ok(bundledTmiSource.includes('this.emits(["chat", "message"]'), 'Bundled tmi.js must emit its normal chat/message pair');
+assert.ok(bundledTmiSource.includes('this.emits(["action", "message"]'), 'Bundled tmi.js must emit its action/message pair');
 
 async function run() {
   const { createTwitchChatClient, TWITCH_CHAT_EVENTS } =
@@ -35,9 +40,18 @@ async function run() {
   });
 
   let received = null;
+  let receivedCount = 0;
   chat.on(TWITCH_CHAT_EVENTS.MESSAGE, (payload) => {
     received = payload;
+    receivedCount += 1;
   });
+
+  const emitBundledTmiChatEvent = (tags, message, channel = '#stateofreason') => {
+    tags['message-type'] = 'chat';
+    // One IRC PRIVMSG generates both events in the bundled TMI client.
+    fakeTmiClient.emit('chat', channel, tags, message, false);
+    fakeTmiClient.emit('message', channel, tags, message, false);
+  };
 
   await chat.connect({
     channel: 'StateOfReason',
@@ -48,26 +62,21 @@ async function run() {
     clientFactory: async () => fakeTmiClient
   });
 
-  fakeTmiClient.emit(
-    'chat',
-    '#stateofreason',
-    {
-      username: 'viewer',
-      'display-name': 'Vïewer',
-      color: '#9146ff',
-      badges: { subscriber: '12', vip: '1' },
-      'badge-info': { subscriber: '24' },
-      'user-id': '123456',
-      mod: '0',
-      subscriber: '1',
-      vip: '1',
-      'tmi-sent-ts': '1700000000000'
-    },
-    'Hello Kappa',
-    false
-  );
+  emitBundledTmiChatEvent({
+    username: 'viewer',
+    'display-name': 'Vïewer',
+    color: '#9146ff',
+    badges: { subscriber: '12', vip: '1' },
+    'badge-info': { subscriber: '24' },
+    'user-id': '123456',
+    mod: '0',
+    subscriber: '1',
+    vip: '1',
+    'tmi-sent-ts': '1700000000000'
+  }, 'Hello Kappa');
 
   assert.ok(received, 'A Twitch chat message should be normalized');
+  assert.equal(receivedCount, 1, 'A TMI chat/message event pair must produce one normalized payload');
   assert.equal(received.chatname, 'Vïewer', 'The original Twitch display name must be preserved');
   assert.equal(received.nameColor, '#9146FF', 'The actual Twitch IRC name colour must be retained');
   assert.deepEqual(received.badges, { subscriber: '12', vip: '1' }, 'Badge set/version IDs must be preserved');
@@ -80,26 +89,22 @@ async function run() {
   assert.equal(received.event, 'message', 'The TMI chat event should normalize to a standard message');
 
   const emitUnassignedColorMessage = (timestamp) => {
-    fakeTmiClient.emit(
-      'chat',
-      '#stateofreason',
-      {
-        username: 'viewer',
-        'display-name': 'Viewer',
-        badges: {},
-        'badge-info': {},
-        'user-id': '123456',
-        'tmi-sent-ts': String(timestamp)
-      },
-      'No custom colour set',
-      false
-    );
+    emitBundledTmiChatEvent({
+      username: 'viewer',
+      'display-name': 'Viewer',
+      badges: {},
+      'badge-info': {},
+      'user-id': '123456',
+      'tmi-sent-ts': String(timestamp)
+    }, 'No custom colour set');
   };
 
   emitUnassignedColorMessage(1700000000001);
+  assert.equal(receivedCount, 2, 'The first fallback-colour message must be published once');
   const fallbackColor = received.nameColor;
   assert.match(fallbackColor, /^#[0-9A-F]{6}$/, 'Users without a custom colour should receive a valid fallback colour');
   emitUnassignedColorMessage(1700000000002);
+  assert.equal(receivedCount, 3, 'The second fallback-colour message must be published once');
   assert.equal(received.nameColor, fallbackColor, 'Fallback username colours must be deterministic per account');
   assert.equal(received.event, 'message', 'Ordinary Twitch chat must remain a message event');
 

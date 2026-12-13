@@ -47,7 +47,14 @@
       <p>The local server listens on loopback only. It serves the Lite files, receives Google's authorization callback, exchanges the authorization code, and refreshes access tokens. The OAuth client secret and refresh token are stored outside the repository. Do not copy them into source files or commit them.</p>
       <p>SoR requests only the <code>youtube.readonly</code> scope. It covers the read-only broadcast discovery, video details, live-chat, and recent-subscriber API calls used by this integration. SoR does not call <code>members.list</code>, so it does not need the separate <code>youtube.channel-memberships.creator</code> scope. YouTube Data API calls consume quota rather than a per-request fee; the documented default is 10,000 quota units per day for most endpoints. Google OAuth projects left in External <strong>Testing</strong> mode issue refresh tokens that expire after seven days for these YouTube scopes, so periodic reauthorization is expected while testing. See the <a href="https://developers.google.com/youtube/data/getting-started" target="_blank" rel="noopener">YouTube Data API quota guide</a> and <a href="https://developers.google.com/identity/protocols/oauth2" target="_blank" rel="noopener">Google OAuth token guidance</a>.</p>
       <h2 id="local-twitch-auth">Local Twitch OAuth setup</h2>
-      <p>Twitch OAuth is separate from YouTube. Register your own regular Twitch Developer Application (not a Twitch Extension). Open the local dock at <code>http://localhost:8080/lite/index.html?view=dock</code>. Add the exact OAuth Redirect URL shown in <strong>Twitch → Options</strong>: <code>http://localhost:8080/lite/index.html</code> (without the query string or fragment). Paste that application's <strong>Client ID</strong> into <strong>Twitch → Options → Twitch Client ID</strong>. The local server remains bound to loopback; the YouTube API accepts both <code>localhost</code> and <code>127.0.0.1</code> local origins. The local integration uses Twitch's implicit grant and needs only the public Client ID; do not generate or paste a client secret into SoR.</p>
+      <p>Twitch OAuth is separate from YouTube and is handled by the local SoR server using Authorization Code Grant. Register your own regular Twitch Developer Application (not a Twitch Extension), configure it as a <strong>Confidential</strong> client, and create a Client Secret. Add this exact redirect URI in the Twitch Developer Console: <code>http://localhost:8080/api/twitch/callback</code>.</p>
+      <p>Store the Client ID and Client Secret outside the repository in <code>~/.config/sor-stream-control/twitch-oauth-client.json</code>:</p>
+      <pre><code>{
+  "client_id": "YOUR_TWITCH_CLIENT_ID",
+  "client_secret": "YOUR_TWITCH_CLIENT_SECRET"
+}</code></pre>
+      <p>Restrict the private configuration with <code>chmod 700 ~/.config/sor-stream-control</code> and <code>chmod 600 ~/.config/sor-stream-control/twitch-oauth-client.json</code>. Keep the Client Secret and token files out of Git.</p>
+      <p>Sign-in remains inside the existing OBS SoR Capture dock: that dock navigates to Twitch and returns through the local callback to SoR. No external desktop browser or device-code flow is used. Do not start Twitch sign-in from SoR CHAT; keep authentication and source connections in SoR Capture.</p>
       <h2 id="setup">1. Set up your overlay</h2>
       <ol>
         <li>Open Lite. A session ID and overlay URL are generated automatically and remembered in this browser.</li>
@@ -76,12 +83,12 @@
       <h2 id="obs">Run entirely inside OBS</h2>
       <h3>Option A: Capture dock + private chat dock (recommended SoR workflow)</h3>
       <ol>
-        <li>Open <strong>Run entirely inside OBS</strong> in SoR STREAM CONTROL and copy the <strong>OBS custom dock URL</strong> (<code>lite/index.html?view=dock</code>).</li>
-        <li>Add it under OBS's <strong>Custom Browser Docks</strong>. Sign in to YouTube and Twitch and configure their source options there.</li>
-        <li>Copy the generated chat overlay URL from <strong>Chat Overlay Link</strong> and add it as a second <strong>Custom Browser Dock</strong>. This keeps chat private to the Streaming PC, outside the broadcast canvas.</li>
-        <li>Keep the capture dock loaded while streaming. It can sit behind the visible chat dock; closing it stops capture.</li>
+        <li>Open <strong>Run entirely inside OBS</strong> and copy the <strong>SoR Capture dock URL</strong>. Add it under OBS's <strong>Custom Browser Docks</strong>.</li>
+        <li>Open the SoR Capture dock, sign in to YouTube and Twitch there, and configure/connect the sources.</li>
+        <li>Copy the separate <strong>SoR CHAT dock URL</strong> and add it as a second <strong>Custom Browser Dock</strong>. Its URL uses <code>view=activity</code> and the same explicit <code>session</code> value as SoR Capture.</li>
+        <li>Keep both docks loaded while streaming. Closing SoR Capture stops provider capture; SoR CHAT displays the private feed outside the broadcast canvas.</li>
       </ol>
-      <p>This arrangement keeps the message feed in OBS's dock area and preserves the native scene, source, mixer and streaming controls. A separate desktop browser is not required.</p>
+      <p>Both dock URLs carry the same session ID, so they do not depend on OBS sharing local browser storage between dock instances. The <strong>Chat Overlay Link</strong> (<code>dock.html?session=...</code>) is a different destination: use it as a scene Browser Source only when you intentionally want viewers to see chat. A separate desktop browser is not required.</p>
       <h3>Option B: Capture dock + scene Browser Source (optional)</h3>
       <ol>
         <li>Keep the capture dock from Option A loaded.</li>
@@ -101,7 +108,8 @@
       <p>Use one capture location per channel. Do not keep a dock capturing the same channel as a standalone capture-and-overlay source. Use OBS's existing-source option when reusing the same capture source across scenes.</p>
       <h2 id="troubleshooting">Troubleshooting</h2>
       <dl>
-        <dt><strong>My overlay is blank</strong></dt><dd>Check that Lite is still open and the overlay uses the same session ID. Send a test message. If a test arrives but live chat does not, check the source's status and channel. If neither arrives, check the overlay URL and whether your network blocks the relay connection.</dd>
+        <dt><strong>SoR CHAT is blank</strong></dt><dd>Check that both the SoR Capture and SoR CHAT dock URLs contain the same <code>session</code> value. Keep SoR Capture open and the provider connected. Send a test message from SoR Capture and confirm that it appears in SoR CHAT; a local Capture activity entry alone does not prove delivery to the second dock.</dd>
+        <dt><strong>My broadcast overlay is blank</strong></dt><dd>Check that the Browser Source uses the same session ID as SoR Capture. Send a test message. If a test arrives but live chat does not, check the source status and channel. If neither arrives, check the overlay URL and whether your network blocks the relay connection.</dd>
         <dt><strong>Copy link is blocked</strong></dt><dd>Click the visible overlay URL, then copy the selected text with your keyboard or device's copy menu.</dd>
         <dt><strong>A source is idle or shows an error</strong></dt><dd>Check its Options and error text. Reconnect after fixing the settings. YouTube and Twitch may require another sign-in if authorization has expired.</dd>
         <dt><strong>I see duplicate messages</strong></dt><dd>Check for a second Lite tab, extension capture, or desktop capture of the same channel and session. Keep only the intended capture running.</dd>

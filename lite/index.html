@@ -88,8 +88,9 @@
         <p id="session-link-help" class="session__help">OBS: Sources → Browser → URL. <a href="./guide.html" target="_blank" rel="noopener">Setup guide &amp; troubleshooting</a></p>
         <details class="obs-setup">
           <summary>Run entirely inside OBS</summary>
-          <p><strong>Private OBS chat:</strong> add this URL to OBS Custom Browser Docks and connect your sources there. Add the overlay URL above as a second Custom Browser Dock for private monitoring, then keep the capture dock loaded. Use a scene Browser Source only when you intentionally want chat displayed on the broadcast.</p>
-          <label class="field"><span class="field__label">OBS custom dock URL</span><input id="obs-dock-url" readonly type="text" /></label>
+          <p><strong>Private OBS setup:</strong> add SoR Capture and SoR CHAT as two Custom Browser Docks. Sign in and connect sources in SoR Capture; keep both docks loaded. SoR CHAT is a private monitoring feed. The Chat Overlay Link above is for an audience-facing scene Browser Source only.</p>
+          <label class="field"><span class="field__label">SoR Capture dock URL</span><input id="obs-dock-url" readonly type="text" /></label>
+          <label class="field"><span class="field__label">SoR CHAT dock URL</span><input id="obs-chat-url" readonly type="text" /></label>
           <p><strong>Single Browser Source (experimental):</strong> captures and displays chat together. Use Interact to set up, then Show overlay. Escape reopens setup. You may need to sign in again.</p>
           <label class="field"><span class="field__label">Standalone capture + overlay URL</span><input id="obs-overlay-url" readonly type="text" /></label>
           <p>Use one capture location per channel. <a href="./guide.html#obs" target="_blank" rel="noopener">OBS instructions and limitations</a></p>

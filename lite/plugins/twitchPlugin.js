@@ -532,9 +532,18 @@ export class TwitchPlugin extends BasePlugin {
         break;
       case TWITCH_CHAT_STATUS.CONNECTED:
         this.client = this.chatClient?.getClient() || null;
+        // A successful IRC socket handshake is not enough: wait for tmi.js to
+        // confirm that this client joined the configured channel.
+        if (meta?.joined !== true) {
+          if (this.state !== 'connecting') this.setState('connecting');
+          if (this.statusNode) {
+            this.statusNode.title = 'Twitch IRC is connected; waiting to join the configured channel.';
+          }
+          break;
+        }
         if (this.state !== 'connected') {
           this.setState('connected');
-          this.log('Connected to Twitch chat.', { channel: this.channelName || meta.channel || '' });
+          this.log('Joined Twitch chat.', { channel: this.channelName || meta.channel || '' });
         }
         break;
       case TWITCH_CHAT_STATUS.DISCONNECTED:

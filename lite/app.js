@@ -31,6 +31,7 @@ const overlayToggleDefs = [
 ];
 
 const url = new URL(window.location.href);
+const explicitSessionId = (url.searchParams.get('session') || '').trim();
 // OAuth callbacks use the registered base URL. Restore this window's OBS view.
 try {
   const callback = (url.searchParams.has('code') && url.searchParams.has('state')) ||
@@ -677,11 +678,17 @@ function updateSessionLink(sessionId) {
   if (elements.sessionUrl) elements.sessionUrl.value = dockLink;
   elements.sessionOpen.href = dockLink;
   elements.sessionOpen.dataset.sessionId = effectiveSession;
-  ['dock', 'overlay'].forEach(view => {
-    const field = document.getElementById(`obs-${view}-url`);
+  const dockLinks = [
+    { fieldId: 'obs-dock-url', view: 'dock', includeSession: true },
+    { fieldId: 'obs-chat-url', view: 'activity', includeSession: true },
+    { fieldId: 'obs-overlay-url', view: 'overlay', includeSession: false }
+  ];
+  dockLinks.forEach(({ fieldId, view, includeSession }) => {
+    const field = document.getElementById(fieldId);
     if (!field) return;
     const link = new URL('./index.html', window.location.href);
     link.searchParams.set('view', view);
+    if (includeSession) link.searchParams.set('session', effectiveSession);
     field.value = link.toString();
   });
 }
@@ -1637,6 +1644,8 @@ function openActivityPopout() {
     const popupUrl = new URL(window.location.href);
     popupUrl.searchParams.set('focus', 'activity');
     popupUrl.searchParams.set('view', 'activity');
+    const activeSessionId = messenger.getSessionId() || storage.get(sessionKey, '');
+    if (activeSessionId) popupUrl.searchParams.set('session', activeSessionId);
     window.open(popupUrl.toString(), '_blank', 'width=480,height=720,resizable=yes,scrollbars=yes');
   } catch (err) {
     console.warn('Unable to open activity pop-out', err);
@@ -2226,7 +2235,7 @@ async function init() {
     });
   }
 
-  const storedSession = storage.get(sessionKey, '');
+  const storedSession = explicitSessionId || storage.get(sessionKey, '');
   if (storedSession) {
     elements.sessionInput.value = storedSession;
   }
