@@ -88,6 +88,14 @@ async function waitForServer(url, child, getOutput) {
     assert.match(youtubePluginSource, /this\.token\?\.authSource === LOCAL_TOKEN_SOURCE/);
     assert.match(youtubePluginSource, /hasYouTubeReadOnlyScope/);
 
+    const twitchPluginResponse = await fetch(`${origin}/lite/plugins/twitchPlugin.js`);
+    assert.equal(twitchPluginResponse.status, 200);
+    const twitchPluginSource = await twitchPluginResponse.text();
+    assert.match(twitchPluginSource, /fetch\('\/api\/twitch\/start'/);
+    assert.match(twitchPluginSource, /fetch\('\/api\/twitch\/session'/);
+    assert.match(twitchPluginSource, /authSource: LOCAL_TOKEN_SOURCE/);
+    assert.doesNotMatch(twitchPluginSource, /response_type:\s*'token'/);
+
     const sessionResponse = await fetch(`${origin}/api/youtube/session`);
     assert.equal(sessionResponse.status, 503);
     const sessionData = await sessionResponse.json();
@@ -99,6 +107,12 @@ async function waitForServer(url, child, getOutput) {
     const startData = await startResponse.json();
     assert.equal(startData.configured, false);
     assert.match(startData.error, /google-oauth-client\.json/i);
+
+    const twitchStartMissing = await fetch(`${origin}/api/twitch/start`);
+    assert.equal(twitchStartMissing.status, 503);
+    assert.match((await twitchStartMissing.json()).error, /twitch-oauth-client\.json/i);
+    const twitchSessionMissing = await fetch(`${origin}/api/twitch/session`);
+    assert.equal(twitchSessionMissing.status, 503);
 
     const configDirectory = path.join(home, '.config', 'sor-stream-control');
     fs.mkdirSync(configDirectory, { recursive: true, mode: 0o700 });
@@ -140,6 +154,37 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(configuredSession.configured, true);
     assert.equal(configuredSession.authenticated, false);
 
+    const twitchClientId = 'sor-twitch-fixture-client-id';
+    const twitchClientSecret = 'sor-twitch-fixture-client-secret';
+    fs.writeFileSync(path.join(configDirectory, 'twitch-oauth-client.json'), JSON.stringify({
+      client_id: twitchClientId,
+      client_secret: twitchClientSecret
+    }), { mode: 0o600 });
+
+    const twitchStartResponse = await fetch(`${origin}/api/twitch/start`);
+    assert.equal(twitchStartResponse.status, 200);
+    const twitchStart = await twitchStartResponse.json();
+    const twitchAuthorizationUrl = new URL(twitchStart.authorizationUrl);
+    assert.equal(twitchAuthorizationUrl.origin, 'https://id.twitch.tv');
+    assert.equal(twitchAuthorizationUrl.searchParams.get('response_type'), 'code');
+    assert.equal(twitchAuthorizationUrl.searchParams.get('client_id'), twitchClientId);
+    assert.equal(twitchAuthorizationUrl.searchParams.get('redirect_uri'), `http://localhost:${port}/api/twitch/callback`);
+    assert.deepEqual(
+      twitchAuthorizationUrl.searchParams.get('scope').split(/\s+/).filter(Boolean),
+      ['chat:read', 'chat:edit', 'bits:read', 'channel:read:subscriptions', 'channel:read:redemptions']
+    );
+    assert.ok(twitchAuthorizationUrl.searchParams.get('state'));
+    assert.equal(twitchAuthorizationUrl.searchParams.has('force_verify'), false);
+    assert.equal(JSON.stringify(twitchStart).includes(twitchClientSecret), false, 'The Twitch client secret must never be returned to the browser');
+
+    const twitchSessionResponse = await fetch(`${origin}/api/twitch/session`);
+    assert.equal(twitchSessionResponse.status, 200);
+    const twitchSession = await twitchSessionResponse.json();
+    assert.equal(twitchSession.configured, true);
+    assert.equal(twitchSession.authenticated, false);
+    assert.equal(twitchSession.client_id, twitchClientId);
+    assert.equal(JSON.stringify(twitchSession).includes(twitchClientSecret), false);
+
     const localhostSessionResponse = await requestWithHost(
       port,
       `localhost:${port}`,
@@ -163,12 +208,19 @@ async function waitForServer(url, child, getOutput) {
     assert.equal(signOutResponse.status, 200);
     assert.equal((await signOutResponse.json()).signedOut, true);
 
-    for (const secretPath of ['/.git/config', '/google-oauth-client.json', '/youtube-token.json', '/client_secret_fixture.json']) {
+    for (const secretPath of [
+      '/.git/config',
+      '/google-oauth-client.json',
+      '/youtube-token.json',
+      '/twitch-oauth-client.json',
+      '/twitch-token.json',
+      '/client_secret_fixture.json'
+    ]) {
       const blocked = await fetch(`${origin}${secretPath}`);
       assert.equal(blocked.status, 404, `Sensitive path must not be served: ${secretPath}`);
     }
 
-    console.log('SoR local server: static hosting, local token adapter, least-privilege YouTube scope, PKCE authorization URL, sign-out, and hidden-file blocking pass');
+    console.log('SoR local server: YouTube PKCE, Twitch authorization-code URL, server-side Twitch secret isolation, local token session routes, loopback restrictions, sign-out, and private-file blocking pass');
   } finally {
     child.kill('SIGTERM');
     await new Promise(resolve => {
