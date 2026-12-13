@@ -150,11 +150,22 @@ shared/
 
 ## Local validation
 
-Run `node scripts/sor-local-server-regressions.cjs` to validate local static hosting, YouTube PKCE setup, Twitch authorization-code URL generation, local credential isolation, loopback restrictions and private-file blocking. These checks do not contact Google or Twitch token endpoints.
+Run the complete SoR Lite regression set from the repository root. The browser fixtures use the locally installed Playwright modules shown below; no project dependencies are installed into this repository.
 
-Run `node scripts/lite-obs-modes-regressions.cjs` for the standalone capture path, reload behavior, OAuth view restoration, and dock configuration. These are browser fixtures, not a live OBS authentication certification.
+```bash
+export NODE_PATH="$HOME/.local/share/sor-playwright/node_modules"
 
-Run `node scripts/lite-ui-regressions.cjs` for onboarding, session links, reconnect controls, and mobile/popout/OBS layouts. Run `node scripts/lite-emote-rendering-regressions.cjs` for rich chat rendering, and `node --test tests/review-critical-regressions.test.cjs` for the shared regression suite. Browser checks use local fixtures and block external network requests; they do not establish live provider availability.
+node scripts/sor-local-server-regressions.cjs
+node scripts/twitch-chat-metadata.test.cjs
+node tests/twitch-chatClient-subgift.test.js
+node scripts/lite-ui-regressions.cjs
+node scripts/lite-obs-modes-regressions.cjs
+node scripts/lite-emote-rendering-regressions.cjs
+node tests/lite-chat-previews.test.cjs
+node --test scripts/youtube-streaming-lifecycle.test.cjs tests/review-critical-regressions.test.cjs
+```
+
+These fixtures cover local OAuth hosting and refresh, Twitch metadata/reconnect behavior, the Capture/CHAT dock relay, OBS view modes, emote rendering, chat previews, YouTube Streaming API retry/token handling and shared lifecycle regressions. Browser fixtures block external network requests; none of these tests certifies live Google/Twitch authorization, provider availability, or rendering inside the installed OBS CEF runtime.
 
 ## Facebook (pending approval)
 
