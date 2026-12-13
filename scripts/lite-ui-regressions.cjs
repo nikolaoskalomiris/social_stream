@@ -43,6 +43,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
   assert.doesNotMatch(guideSource, /kick/i, 'The Lite setup guide must not advertise Kick');
   assert.doesNotMatch(readmeSource, /kick/i, 'The Lite README must not advertise Kick');
   assert.equal(fs.existsSync('lite/plugins/kickPlugin.js'), false, 'The Lite Kick plugin must be removed');
+  assert.ok(indexSource.includes('data-sor-build="sor-20261214-kick-removal-2"'), 'Capture page build fingerprint must be current');
+  assert.ok(indexSource.includes('./app.js?build=sor-20261214-kick-removal-2'), 'Capture page must load the cache-busted app module');
 
   assert.ok(
     appSource.includes("updateSessionStatus('Twitch authorization completed.', 'success');"),

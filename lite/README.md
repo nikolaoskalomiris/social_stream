@@ -136,6 +136,14 @@ shared/
     `-- tmi.js           # Bundled Twitch client fallback
 ```
 
+## Regression packages
+
+From the repository root, run the SoR integration regression packages with:
+
+    node scripts/sor-regression-suite.cjs
+
+This runs the SoR Lite/local server/OAuth/relay/OBS/Twitch/YouTube checks, the preserved upstream Kick compatibility checks, and cross-cutting critical regressions. To run one package only, use `--package=lite`, `--package=upstream-kick`, or `--package=critical`. Use `--list` to print the exact command manifest.
+
 ## Development Notes
 
 - The page is built as ES modules without a bundler; load it via HTTP(S) so OAuth redirects succeed.

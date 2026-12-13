@@ -50,7 +50,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.deepEqual(unexpectedExternal, [], 'Standalone capture must not create a relay or unexpected external dependencies');
 
     await page.reload();
-    await page.locator('#overlay-show').waitFor();
+    await page.waitForFunction(() =>
+      document.body.classList.contains('standalone-overlay') &&
+      document.getElementById('overlay-setup-bar')?.hidden === true
+    );
     assert.equal(await page.locator('[data-plugin-id="kick"]').count(), 0);
     assert.equal(await page.locator('#overlay-setup-bar').isVisible(), false);
     await page.keyboard.press('Escape');
