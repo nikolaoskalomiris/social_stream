@@ -33,6 +33,8 @@ for (const outcome of ['response', 'error']) {
         plugin.transformAndPublish = async item => published.push(item.id);
         plugin.reportError = error => errors.push(error);
         plugin.startListening();
+        await flush();
+        assert.equal(requests, 1, 'The previous connection request must be in flight before reconnecting');
         plugin.stopListening();
         plugin.liveChatId = 'new-chat';
         plugin.startListening();
@@ -335,6 +337,7 @@ for (const ending of ['network error', 'EOF']) {
             + '\nglobalThis.factory = createYouTubeLiveChat;', context);
         const client = context.factory({
             mode: 'stream',
+            tokenProvider: async () => ({ accessToken: 'fixture' }),
             fetchImplementation: async () => {
                 requests++;
                 if (ending === 'network error') throw new Error('Fixture network failure');
@@ -947,7 +950,7 @@ test('RANDOM gate editor displays and preserves a zero probability', () => {
     assert.match(properties.innerHTML, /id="prop-probability" value="0"/);
 });
 
-test('YouTube expired token stops retries and accepts an explicit reconnect', async () => {
+test('YouTube 401 forces one token refresh, then accepts an explicit reconnect', async () => {
     const time = clock();
     const nextRequest = deferred();
     const tokens = [];
@@ -955,18 +958,28 @@ test('YouTube expired token stops retries and accepts an explicit reconnect', as
     const context = vm.createContext({ ...time, console, URLSearchParams, AbortController });
     vm.runInContext(read('providers/youtube/liveChat.js').replace(/^export /gm, '')
         + '\nglobalThis.factory = createYouTubeLiveChat;', context);
-    const client = context.factory({ mode: 'stream', fetchImplementation: async (url, options) => {
-        tokens.push(options.headers.Authorization);
-        return tokens.length === 1 ? { status: 401, ok: false } : nextRequest.promise;
-    } });
+    const client = context.factory({
+        mode: 'stream',
+        tokenProvider: async ({ forceRefresh }) => ({
+            accessToken: forceRefresh ? 'replacement' : 'fixture'
+        }),
+        fetchImplementation: async (url, options) => {
+            tokens.push(options.headers.Authorization);
+            return tokens.length <= 2 ? { status: 401, ok: false } : nextRequest.promise;
+        }
+    });
     client.on('error', error => errors.push(error.code));
     await client.start({ chatId: 'fixture', token: 'expired' });
-    assert.deepEqual(errors, ['TOKEN_EXPIRED']);
+    assert.equal(time.timers.size, 1, '401 must schedule exactly one forced refresh');
+    await time.tick();
+    assert.deepEqual(tokens, ['Bearer expired', 'Bearer replacement']);
+    assert.deepEqual(errors, ['TOKEN_EXPIRED', 'TOKEN_REFRESH_FAILED']);
     assert.equal(client.getState().status, 'error');
-    assert.equal(time.timers.size, 0, '401 must not schedule retries with the rejected token');
+    assert.equal(time.timers.size, 0, 'A rejected forced-refresh token must not schedule another retry');
+
     const restarted = client.start({ chatId: 'fixture', token: 'replacement' });
     await flush();
-    assert.deepEqual(tokens, ['Bearer expired', 'Bearer replacement']);
+    assert.deepEqual(tokens, ['Bearer expired', 'Bearer replacement', 'Bearer replacement']);
     client.stop();
     nextRequest.reject(new Error('Fixture abort'));
     await restarted;
@@ -976,11 +989,12 @@ test('YouTube repeated failures back off to the cap and successful data resets t
     const time = clock();
     const delays = [];
     let attempts = 0;
-    const context = vm.createContext({ ...time, console, URLSearchParams, AbortController, TextDecoder,
+    const context = vm.createContext({ ...time, console, URLSearchParams, AbortController, TextDecoder, TextEncoder,
         setTimeout(fn, delay) { delays.push(delay); return time.setTimeout(fn); } });
     vm.runInContext(read('providers/youtube/liveChat.js').replace(/^export /gm, '')
         + '\nglobalThis.factory = createYouTubeLiveChat;', context);
     const client = context.factory({ mode: 'stream', retry: { maxDelayMs: 5000 },
+        tokenProvider: async () => ({ accessToken: 'fixture' }),
         fetchImplementation: async () => {
             if (++attempts < 4) throw new Error('Fixture outage');
             let reads = 0;

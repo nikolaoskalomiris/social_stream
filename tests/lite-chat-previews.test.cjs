@@ -79,12 +79,17 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
                 }
               } : null
             });
+            // Exercise source callbacks in the connected state in which production delivers them.
+            plugin.state = 'connected';
             const debugLog = plugin.debugLog.bind(plugin);
             plugin.debugLog = (message, detail) => { logs.push({ message, detail }); debugLog(message, detail); };
             if (provider === 'youtube') {
-              plugin.state = 'connected';
               plugin.liveChatId = 'offline-chat';
-              plugin.token = { accessToken: 'offline-placeholder', expiresAt: Date.now() + 60000 };
+              plugin.token = {
+                accessToken: 'offline-placeholder',
+                expiresAt: Date.now() + 60000,
+                authSource: 'sor-local-server'
+              };
               window.fetch = async url => {
                 if (!String(url).startsWith('https://www.googleapis.com/youtube/v3/liveChat/messages?')) {
                   throw Error('Unexpected API call: ' + url);
@@ -144,6 +149,7 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
           const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
           const sent = [];
           const plugin = new TwitchPlugin({ messenger: { send: payload => sent.push(payload) } });
+          plugin.state = 'connected';
           plugin.debugLog = () => {};
           await plugin.publishWithDecorations({ chatname: 'Viewer', chatmessage: '', textonly }, { rawMessage });
           const message = sent[0];
@@ -184,6 +190,7 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
             const Plugin = module.YoutubePlugin || module.KickPlugin || module.TwitchPlugin;
             const sent = [], logs = [];
             const plugin = new Plugin({ messenger: { send: payload => sent.push(payload) } });
+            if (provider === 'twitch') plugin.state = 'connected';
             plugin.debugLog = (message, detail) => logs.push({ message, detail });
             const payload = { chatname: 'Viewer', chatmessage: textonly ? probe : '<b>Hello</b> &amp; café <img src="' + pixel + '">', textonly };
             if (provider === 'twitch') await plugin.publishWithDecorations(payload);
