@@ -12,11 +12,13 @@ const MOCK_RELAY_HTML = `<!doctype html>
     if (event.source !== window.parent) return;
     const outgoing = event.data?.sendData?.overlayNinja;
     if (outgoing && push) {
-      window.parent.postMessage({
-        __sorMockRelayOutbound: true,
-        room: push,
-        payload: outgoing
-      }, '*');
+      if (typeof window.__sorMockRelayPublish !== 'function') {
+        window.parent.postMessage({ __sorMockRelayBindingMissing: true }, '*');
+        return;
+      }
+      window.__sorMockRelayPublish({ room: push, payload: outgoing }).catch(error => {
+        console.error('[SoR mock iframe relay]', error);
+      });
     }
     const delivered = event.data?.__sorMockRelayDeliver;
     if (delivered) {
@@ -146,23 +148,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
         return true;
       }, packet.payload)));
     });
-    await context.addInitScript(() => {
-      if (window.top !== window) return;
-      const sessionId = new URLSearchParams(window.location.search).get('session') || '';
-      window.addEventListener('message', event => {
-        const frame = document.getElementById('dock-relay');
-        const packet = event.data;
-        if (
-          event.source !== frame?.contentWindow ||
-          !packet?.__sorMockRelayOutbound ||
-          packet.room !== sessionId ||
-          !packet.payload
-        ) return;
-        window.__sorMockRelayPublish(packet).catch(error => {
-          console.error('[SoR regression relay]', error);
-        });
-      });
-    });
+
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
@@ -515,6 +501,16 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 
+    const captureRelayFrame = relayCapture.frames().find(frame =>
+      frame.url().startsWith('https://vdo.socialstream.ninja/')
+    );
+    assert.ok(captureRelayFrame, 'The Capture dock must have its relay iframe loaded');
+    assert.equal(
+      await captureRelayFrame.evaluate(() => typeof window.__sorMockRelayPublish),
+      'function',
+      'The test relay binding must be available inside the mocked external iframe'
+    );
+
     await relayCapture.locator('#session-test').click();
     try {
       await relayChat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
@@ -535,10 +531,6 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0,
       'A dock listening on a different session must not receive the message');
 
-    const captureRelayFrame = relayCapture.frames().find(frame =>
-      frame.url().startsWith('https://vdo.socialstream.ninja/')
-    );
-    assert.ok(captureRelayFrame, 'The Capture dock must have its relay iframe loaded');
     const twitchActionFixture = {
       id: 'relay-twitch-action-fixture',
       type: 'twitch',
@@ -557,13 +549,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
       timestamp: Date.now(),
       raw: { tags: { badges: { moderator: '1' } } }
     };
-    await captureRelayFrame.evaluate((payload) => {
+    await captureRelayFrame.evaluate(async payload => {
       const params = new URLSearchParams(location.search);
-      window.parent.postMessage({
-        __sorMockRelayOutbound: true,
-        room: params.get('push'),
-        payload
-      }, '*');
+      await window.__sorMockRelayPublish({ room: params.get('push'), payload });
     }, twitchActionFixture);
     const twitchAction = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="action"]');
     await twitchAction.waitFor({ state: 'attached' });
@@ -586,13 +574,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
       isMember: true,
       timestamp: Date.now() + 1
     };
-    await captureRelayFrame.evaluate((payload) => {
+    await captureRelayFrame.evaluate(async payload => {
       const params = new URLSearchParams(location.search);
-      window.parent.postMessage({
-        __sorMockRelayOutbound: true,
-        room: params.get('push'),
-        payload
-      }, '*');
+      await window.__sorMockRelayPublish({ room: params.get('push'), payload });
     }, youtubeFixture);
     const youtubeSuperchat = relayChat.locator('.activity-item[data-platform="youtube"][data-event-type="superchat"]');
     await youtubeSuperchat.waitFor({ state: 'attached' });
