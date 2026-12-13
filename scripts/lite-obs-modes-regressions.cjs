@@ -9,10 +9,21 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
   try {
     browser = await chromium.launch({ headless: true });
     const context = await browser.newContext({ viewport: { width: 800, height: 900 } });
-    const external = [];
+    const unexpectedExternal = [];
     await context.route('**/*', route => {
       const url = route.request().url();
-      if (!url.startsWith('http://127.0.0.1:4250/')) { external.push(url); return route.abort(); }
+      if (!url.startsWith('http://127.0.0.1:4250/')) {
+        let isExpectedInterStylesheet = false;
+        try {
+          const requested = new URL(url);
+          isExpectedInterStylesheet =
+            requested.origin === 'https://fonts.googleapis.com' &&
+            requested.pathname === '/css2' &&
+            requested.searchParams.get('family') === 'Inter:wght@400;500;600;700';
+        } catch (_) {}
+        if (!isExpectedInterStylesheet) unexpectedExternal.push(url);
+        return route.abort();
+      }
       if (url.endsWith('/lite/plugins/kickPlugin.js')) {
         // Replace only the provider connection boundary; keep actual mounting,
         // settings, auto-connect, publish, rendering, and transport selection.
@@ -42,7 +53,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(await page.locator('#overlay-setup-bar').isVisible(), false);
     assert.equal(await page.locator('#activity .card__header').isVisible(), false);
     assert.equal(await page.locator('#dock-relay').getAttribute('src'), null);
-    assert.deepEqual(external, [], 'Standalone capture must not create a relay or need a separate page');
+    assert.deepEqual(unexpectedExternal, [], 'Standalone capture must not create a relay or unexpected external dependencies');
     await page.reload();
     await page.getByText('Captured inside this source', { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.fixtureStarts), 1);
