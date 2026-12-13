@@ -2040,7 +2040,7 @@ async function processOAuthCallback(pluginMap) {
     localAuthUrl.searchParams.delete('twitch_local_auth_message');
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     if (result === 'complete') {
-      updateSessionStatus('Twitch authorization completed. Connecting to chat...', 'success');
+      updateSessionStatus('Twitch authorization completed. The Twitch source card shows the chat connection status.', 'success');
     } else {
       updateSessionStatus(message ? `Twitch authorization failed: ${message}` : 'Twitch authorization failed. Start sign-in again from SoR CAPTURE.', 'warn');
     }
