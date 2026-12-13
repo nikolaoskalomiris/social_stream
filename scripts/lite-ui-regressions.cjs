@@ -553,18 +553,34 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 
-    const relayFrameElement = await relayCapture.locator('#dock-relay').elementHandle();
-    assert.ok(relayFrameElement, 'The Capture dock must contain its relay iframe element');
-    const captureRelayFrame = await relayFrameElement.contentFrame();
-    assert.ok(
-      captureRelayFrame,
-      `The Capture dock iframe must expose a browsing context (src: ${await relayCapture.locator('#dock-relay').getAttribute('src')})`
-    );
-    await captureRelayFrame.waitForLoadState('load');
+    const getMockRelayFrame = async (dockPage, dockName, expectedRoom) => {
+      const frameElement = await dockPage.locator('#dock-relay').elementHandle();
+      assert.ok(frameElement, `${dockName} dock must contain its relay iframe element`);
+      const frame = await frameElement.contentFrame();
+      assert.ok(
+        frame,
+        `${dockName} dock iframe must expose a browsing context (src: ${await dockPage.locator('#dock-relay').getAttribute('src')})`
+      );
+      await frame.waitForLoadState('load');
+      const documentState = await frame.evaluate(() => ({
+        ready: document.readyState === 'complete',
+        marker: document.body?.dataset.sorMockRelay || null,
+        push: window.frameElement?.dataset.sorMockRelayPush || null
+      }));
+      assert.deepEqual(
+        documentState,
+        { ready: true, marker: 'ready', push: expectedRoom },
+        `${dockName} dock must load the inline relay fixture for its own session`
+      );
+      return frame;
+    };
+    const captureRelayFrame = await getMockRelayFrame(relayCapture, 'Capture', relaySession);
+    await getMockRelayFrame(relayChat, 'SoR CHAT', relaySession);
+    await getMockRelayFrame(relayOtherSession, 'Isolated CHAT', 'sor-isolated-relay-regression');
     assert.equal(
       await captureRelayFrame.evaluate(() => typeof window.__sorMockRelayPublish),
       'function',
-      `The test relay binding must be available inside the mocked external iframe (frame URL: ${captureRelayFrame.url()})`
+      'The test relay binding must be available inside the loaded inline fixture'
     );
 
     await relayCapture.locator('#session-test').click();
