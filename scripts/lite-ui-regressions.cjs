@@ -72,6 +72,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Twitch message publication must not wait for badge artwork');
   assert.ok(youtubePluginSource.includes('isVerified: !!author.isVerified') && youtubePluginSource.includes("role: 'verified'"),
     'YouTube verified status must be retained and rendered as a semantic role');
+  assert.ok(youtubePluginSource.includes('id: item?.id ? `youtube-${item.id}` : undefined'),
+    'YouTube API message IDs must remain stable across replays and stream reconnects');
   assert.ok(youtubePluginSource.includes("return 'superchat';") && youtubePluginSource.includes("return 'supersticker';"),
     'YouTube Super Chats and Super Stickers must retain distinct event types');
   assert.ok(twitchChatSource.includes("normalizedType === 'chat' || normalizedType === 'message'"),
@@ -88,6 +90,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Regression expectations must match the bundled tmi.js chat/action event pairs');
   assert.ok(twitchPluginSource.includes('meta?.joined !== true') && twitchPluginSource.includes("this.log('Joined Twitch chat.'"),
     'Twitch must not show Connected until the channel join is confirmed');
+  assert.ok(twitchPluginSource.includes('tokenProvider: async () => {') && twitchPluginSource.includes('await this.ensureLocalAccessToken();'),
+    'Automatic Twitch IRC reconnects must obtain the current local OAuth token');
   assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
     'Platform role badges must render before usernames');
   assert.ok(styleSource.includes('body.activity-popout .activity-item__message img') && styleSource.includes('font-size: 14px;'),
@@ -505,6 +509,35 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.deepEqual(discoveryUi.statusMutations, [], 'The Waiting for broadcast status must not be rewritten on each check');
     assert.deepEqual(discoveryUi.streamLabelMutations, [], 'The secondary YouTube broadcast label must not be rewritten or toggled on each check');
     assert.deepEqual(discoveryUi.twitchAfter, discoveryUi.twitchBefore, 'YouTube discovery must not alter Twitch controls or status');
+
+    const staleYouTubeSetup = await page.evaluate(async () => {
+      const { YoutubePlugin } = await import('/lite/plugins/youtubePlugin.js');
+      const plugin = new YoutubePlugin({ messenger: { getSessionId: () => 'fixture' } });
+      let releaseLookup;
+      let listeningStarts = 0;
+      plugin.resolveLiveChatId = () => new Promise(resolve => { releaseLookup = resolve; });
+      plugin.prepareEmotesForChannel = async () => {};
+      plugin.startListening = () => { listeningStarts += 1; };
+      plugin.startSubscriberWatcher = () => {};
+      plugin.setState('connecting');
+      const setup = plugin.setupLiveChat();
+      await Promise.resolve();
+      plugin.disable();
+      plugin.setState('idle');
+      releaseLookup({ id: 'stale-live-chat-id', source: 'auto' });
+      await setup;
+      return {
+        state: plugin.state,
+        listeningStarts,
+        discoveryInFlight: plugin.broadcastDiscoveryInFlight
+      };
+    });
+    assert.deepEqual(staleYouTubeSetup, {
+      state: 'idle',
+      listeningStarts: 0,
+      discoveryInFlight: false
+    }, 'A late broadcast lookup must not reconnect YouTube after disconnect');
+
     fs.mkdirSync('artifacts/lite-review', { recursive: true });
     await page.screenshot({ path: 'artifacts/lite-review/desktop.png', fullPage: true });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -653,7 +686,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
       'Twitch /me action messages should render in italics');
 
     const youtubeFixture = {
-      id: 'relay-youtube-superchat-fixture',
+      id: 'youtube-relay-youtube-superchat-fixture',
       type: 'youtube',
       platform: 'youtube',
       event: 'superchat',
@@ -670,6 +703,29 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await youtubeSuperchat.locator('.activity-item__badge-role--verified').count(), 1);
     assert.equal(await youtubeSuperchat.locator('.activity-item__badge-role--member').count(), 1);
     assert.ok((await youtubeSuperchat.locator('.activity-item__chips').textContent()).includes('Super Chat'));
+    await sendRelayFixture(youtubeFixture);
+    assert.equal(
+      await relayChat.locator('.activity-item[data-platform="youtube"][data-event-type="superchat"]').count(),
+      1,
+      'A replayed YouTube API message with the same stable ID must not duplicate in SoR CHAT'
+    );
+    const twitchBitsFixture = {
+      id: 'relay-twitch-bits-fixture',
+      type: 'twitch',
+      platform: 'twitch',
+      event: 'bits',
+      chatname: 'Bits Viewer',
+      chatmessage: 'Cheer!',
+      hasDonation: '100 bits',
+      bits: 100,
+      timestamp: Date.now() + 2
+    };
+    await sendRelayFixture(twitchBitsFixture);
+    const twitchBits = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="bits"]');
+    await twitchBits.waitFor({ state: 'attached' });
+    assert.equal(await twitchBits.locator('.activity-chip--bits').textContent(), '100 bits');
+    assert.equal(await twitchBits.locator('.activity-chip--donation').count(), 0,
+      'Twitch Bits should use the Bits chip, not the donation chip');
     assert.deepEqual(relayPageErrors, [], 'Both OBS dock views must process relay messages without page errors');
     assert.deepEqual(errors, []);
     console.log('Lite UI: onboarding, sessions, URL options, reconnect, mobile, guide, SoR CHAT, two-dock relay, badge delivery and platform rendering pass');

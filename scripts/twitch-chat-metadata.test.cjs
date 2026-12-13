@@ -110,7 +110,67 @@ async function run() {
 
   chat.destroy();
 
-  console.log('Twitch chat metadata: display names, name colours, badge versions, subscriber metadata and role flags pass');
+  let tokenProviderCalls = 0;
+  const reconnectTokens = [];
+  const reconnectClients = [];
+  const makeReconnectClient = () => {
+    const clientHandlers = new Map();
+    return {
+      on(event, handler) {
+        if (!clientHandlers.has(event)) clientHandlers.set(event, new Set());
+        clientHandlers.get(event).add(handler);
+      },
+      removeListener(event, handler) {
+        clientHandlers.get(event)?.delete(handler);
+      },
+      removeAllListeners() {
+        clientHandlers.clear();
+      },
+      emit(event, ...args) {
+        for (const handler of clientHandlers.get(event) || []) handler(...args);
+      },
+      async connect() {},
+      async disconnect() {}
+    };
+  };
+  const reconnectChat = createTwitchChatClient({
+    logger: null,
+    tokenProvider: async () => {
+      tokenProviderCalls += 1;
+      return { token: 'refreshed-token', identity: { login: 'sorbot' } };
+    },
+    clientFactory: async ({ token }) => {
+      reconnectTokens.push(token);
+      const client = makeReconnectClient();
+      reconnectClients.push(client);
+      return client;
+    },
+    reconnect: { minDelayMs: 5, maxDelayMs: 5, factor: 1, maxAttempts: 1 },
+    formatters: {
+      sanitize: (value) => String(value ?? ''),
+      avatarUrl: () => '',
+      now: () => 1700000000000
+    }
+  });
+  await reconnectChat.connect({
+    channel: 'StateOfReason',
+    credentials: {
+      token: 'initial-token',
+      identity: { login: 'sorbot' }
+    }
+  });
+  reconnectClients[0].emit('disconnected', 'network interruption');
+  const reconnectDeadline = Date.now() + 1000;
+  while (reconnectClients.length < 2 && Date.now() < reconnectDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+  }
+  assert.equal(reconnectClients.length, 2, 'The Twitch client should attempt an automatic reconnect');
+  assert.equal(tokenProviderCalls, 1, 'Automatic reconnect must ask for the current OAuth token');
+  assert.deepEqual(reconnectTokens, ['initial-token', 'refreshed-token'],
+    'Automatic reconnect must replace an expired token with the refreshed token');
+  reconnectChat.destroy();
+
+  console.log('Twitch chat metadata and reconnect: display names, name colours, badge versions, role flags and refreshed reconnect credentials pass');
 }
 
 run().catch((error) => {

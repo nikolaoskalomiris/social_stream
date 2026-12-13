@@ -438,6 +438,13 @@ export class TwitchPlugin extends BasePlugin {
     if (!this.chatClient) {
       this.chatClient = createTwitchChatClient({
         logger: this,
+        tokenProvider: async () => {
+          await this.ensureLocalAccessToken();
+          return {
+            token: this.token?.accessToken || null,
+            identity: this.identity || null
+          };
+        },
         formatters: {
           sanitize: safeHtml,
           avatarUrl

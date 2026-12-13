@@ -1276,19 +1276,15 @@ function createBadgeNode(badge) {
 function buildChipRow(payload) {
   const chips = [];
 
-  if (payload.hasDonation) {
+  if (payload.bits) {
+    const bitsValue = Number(payload.bits);
+    const bitsLabel = `${bitsValue} bit${bitsValue === 1 ? '' : 's'}`;
+    chips.push({ className: 'activity-chip activity-chip--bits', label: bitsLabel });
+  } else if (payload.hasDonation) {
     chips.push({ className: 'activity-chip activity-chip--donation', label: payload.hasDonation });
   } else if (payload.donationAmount) {
     const amount = payload.donationCurrency ? `${payload.donationAmount} ${payload.donationCurrency}` : payload.donationAmount;
     chips.push({ className: 'activity-chip activity-chip--donation', label: amount });
-  }
-
-  if (payload.bits) {
-    const bitsValue = Number(payload.bits);
-    const bitsLabel = `${bitsValue} bit${bitsValue === 1 ? '' : 's'}`;
-    if (!chips.some((chip) => chip.label === bitsLabel)) {
-      chips.push({ className: 'activity-chip activity-chip--bits', label: bitsLabel });
-    }
   }
 
   if (payload.membership) {
@@ -1449,16 +1445,16 @@ function buildSpeechText(payload) {
     return '';
   }
   const name = payload.chatname || 'Someone';
+  const bits = Number(payload.bits || 0);
+  if (!Number.isNaN(bits) && bits > 0) {
+    return `${name} cheered ${bits} bits.`;
+  }
   if (payload.hasDonation) {
     return `${name} sent a donation: ${payload.hasDonation}.`;
   }
   if (payload.donationAmount) {
     const amount = payload.donationCurrency ? `${payload.donationAmount} ${payload.donationCurrency}` : payload.donationAmount;
     return `${name} sent a donation of ${amount}.`;
-  }
-  const bits = Number(payload.bits || 0);
-  if (!Number.isNaN(bits) && bits > 0) {
-    return `${name} cheered ${bits} bits.`;
   }
   if (payload.membership) {
     return `${name} membership: ${payload.membership}.`;

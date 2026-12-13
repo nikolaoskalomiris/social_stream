@@ -73,6 +73,7 @@ export class YoutubePlugin extends BasePlugin {
     );
     this.broadcastDiscoveryTimer = null;
     this.broadcastDiscoveryInFlight = false;
+    this.liveChatSetupGeneration = 0;
     this.broadcastWaitingLogged = false;
     this.broadcastDiscoveryInput = null;
 
@@ -582,6 +583,8 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   disable() {
+    this.liveChatSetupGeneration += 1;
+    this.broadcastDiscoveryInFlight = false;
     this.stopBroadcastDiscovery();
     this.broadcastWaitingLogged = false;
     this.stopListening();
@@ -710,16 +713,13 @@ export class YoutubePlugin extends BasePlugin {
 
   signOut() {
     fetch('/api/youtube/signout', { method: 'POST' }).catch(() => {});
-    this.stopBroadcastDiscovery();
+    this.disable();
     this.broadcastWaitingLogged = false;
     storage.remove(TOKEN_KEY);
     storage.remove(CHANNEL_KEY);
     this.token = null;
     this.channelInfo = null;
     this.setActiveBroadcast(null);
-    if (this.state === 'connected') {
-      this.disable();
-    }
     this.clearStoredLiveChatId({ silent: true });
     this.stopSubscriberWatcher();
     this.seenSubscriberKeys.clear();
@@ -812,9 +812,11 @@ export class YoutubePlugin extends BasePlugin {
     }
 
     this.broadcastDiscoveryInFlight = true;
+    const setupGeneration = ++this.liveChatSetupGeneration;
     this.stopBroadcastDiscovery();
     try {
-      const resolvedChat = await this.resolveLiveChatId();
+      const resolvedChat = await this.resolveLiveChatId(setupGeneration);
+      if (setupGeneration !== this.liveChatSetupGeneration) return;
       const chatId = typeof resolvedChat === 'object' && resolvedChat !== null ? resolvedChat.id : resolvedChat;
       const chatSource = typeof resolvedChat === 'object' && resolvedChat !== null && resolvedChat.source
         ? resolvedChat.source
@@ -832,18 +834,23 @@ export class YoutubePlugin extends BasePlugin {
       this.setState('connected');
       this.log('Connected to YouTube live chat.', { liveChatId: this.liveChatId });
       await this.prepareEmotesForChannel();
+      if (setupGeneration !== this.liveChatSetupGeneration || this.state !== 'connected') return;
       this.stopListening();
       this.startListening();
       this.startSubscriberWatcher();
     } catch (err) {
+      if (setupGeneration !== this.liveChatSetupGeneration) return;
       this.reportError(err);
     } finally {
-      this.broadcastDiscoveryInFlight = false;
+      if (setupGeneration === this.liveChatSetupGeneration) {
+        this.broadcastDiscoveryInFlight = false;
+      }
     }
   }
 
-  async getLiveChatIdFromVideoId(videoId) {
+  async getLiveChatIdFromVideoId(videoId, setupGeneration = this.liveChatSetupGeneration) {
     await this.ensureLocalAccessToken();
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (!this.isTokenValid()) {
       throw new Error('YouTube token expired. Please reconnect.');
     }
@@ -855,12 +862,14 @@ export class YoutubePlugin extends BasePlugin {
 
     // Fetch video details to get the live chat ID
     const videoRes = await fetch(`https://www.googleapis.com/youtube/v3/videos?part=snippet,liveStreamingDetails&id=${videoId}`, { headers });
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (!videoRes.ok) {
       const errBody = await videoRes.json().catch(() => ({}));
       throw this.createApiError(errBody, videoRes.status, 'videos');
     }
 
     const videoData = await videoRes.json();
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (videoData.items && videoData.items.length > 0) {
       const videoItem = videoData.items[0] || {};
       const liveChatId = videoItem?.liveStreamingDetails?.activeLiveChatId;
@@ -884,8 +893,9 @@ export class YoutubePlugin extends BasePlugin {
     throw notFoundErr;
   }
 
-  async resolveLiveChatId() {
+  async resolveLiveChatId(setupGeneration = this.liveChatSetupGeneration) {
     await this.ensureLocalAccessToken();
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     const bypassStoredManual = this.skipStoredManualOnce;
     if (this.skipStoredManualOnce) {
       this.skipStoredManualOnce = false;
@@ -908,6 +918,7 @@ export class YoutubePlugin extends BasePlugin {
     if (manualId && manualSource === 'auto') {
       try {
         const active = await this.isLiveChatIdActive(manualId);
+        if (setupGeneration !== this.liveChatSetupGeneration) return null;
         if (!active) {
           this.log('Stored YouTube live chat ID is no longer active. Clearing saved value.', { liveChatId: manualId });
           this.clearStoredLiveChatId({ silent: true });
@@ -931,9 +942,11 @@ export class YoutubePlugin extends BasePlugin {
         const legacyFlag = manualLegacy;
         if (manualId.length === 11) {
           try {
-            const liveChatId = await this.getLiveChatIdFromVideoId(manualId);
+            const liveChatId = await this.getLiveChatIdFromVideoId(manualId, setupGeneration);
+            if (setupGeneration !== this.liveChatSetupGeneration) return null;
             return { id: liveChatId, source: 'manual', legacy: legacyFlag };
           } catch (err) {
+            if (setupGeneration !== this.liveChatSetupGeneration) return null;
             const fallbackReasons = new Set(['notFound', 'videoNotFound', 'invalidParameter', 'badRequest', 'idNotFound']);
             if (err?.code === 'VIDEO_NOT_FOUND' || fallbackReasons.has(err?.reason) || err?.status === 404) {
               this.debugLog('Manual ID fallback to live chat ID', { manualId, error: err?.message });
@@ -950,9 +963,11 @@ export class YoutubePlugin extends BasePlugin {
       if (manualSource === 'auto') {
         if (manualId.length === 11) {
           try {
-            const liveChatId = await this.getLiveChatIdFromVideoId(manualId);
+            const liveChatId = await this.getLiveChatIdFromVideoId(manualId, setupGeneration);
+            if (setupGeneration !== this.liveChatSetupGeneration) return null;
             return { id: liveChatId, source: 'auto' };
           } catch (err) {
+            if (setupGeneration !== this.liveChatSetupGeneration) return null;
             const fallbackReasons = new Set(['notFound', 'videoNotFound', 'invalidParameter', 'badRequest', 'idNotFound']);
             if (err?.code === 'VIDEO_NOT_FOUND' || fallbackReasons.has(err?.reason) || err?.status === 404) {
               this.debugLog('Stored video ID fallback to provided ID', { manualId, error: err?.message });
@@ -985,11 +1000,13 @@ export class YoutubePlugin extends BasePlugin {
       `https://www.googleapis.com/youtube/v3/liveBroadcasts?${broadcastParams.toString()}`,
       { headers }
     );
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (!broadcastRes.ok) {
       const errBody = await broadcastRes.json().catch(() => ({}));
       throw this.createApiError(errBody, broadcastRes.status, 'liveBroadcasts');
     }
     const broadcastData = await broadcastRes.json();
+    if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (broadcastData.items && broadcastData.items.length) {
       const activeItems = broadcastData.items.filter(item =>
         item.status?.lifeCycleStatus === 'live' ||
@@ -1177,6 +1194,7 @@ export class YoutubePlugin extends BasePlugin {
     const giftInfo = this.deriveGiftMetadata(snippet, sanitizedMessage);
 
     const message = {
+      id: item?.id ? `youtube-${item.id}` : undefined,
       platform: 'youtube',
       type: 'youtube',
       chatname: author.displayName || 'YouTube User',
