@@ -11,6 +11,7 @@ import {
 } from '../../providers/twitch/chatClient.js';
 
 const TOKEN_KEY = 'twitch.token';
+const LOCAL_TOKEN_SOURCE = 'sor-local-server';
 const CLIENT_ID_KEY = 'twitch.clientId';
 const CHANNEL_KEY = 'twitch.channel';
 const STATE_KEY = 'twitch.authState';
@@ -58,6 +59,12 @@ export class TwitchPlugin extends BasePlugin {
     this.authButton = null;
 
     this.token = storage.get(TOKEN_KEY, null);
+    // Tokens from the previous browser-only implicit flow are not managed by
+    // the local SoR token helper. Discard them during migration.
+    if (this.token && this.token.authSource !== LOCAL_TOKEN_SOURCE) {
+      storage.remove(TOKEN_KEY);
+      this.token = null;
+    }
     // The old shared client ID belongs to the hosted Social Stream app, not
     // this local SoR origin. Require the user's own registered Twitch app.
     if (storage.get(CLIENT_ID_KEY, '') === LEGACY_SHARED_CLIENT_ID) {
@@ -119,39 +126,21 @@ export class TwitchPlugin extends BasePlugin {
     const clientIdLabel = document.createElement('label');
     clientIdLabel.className = 'field__label';
     clientIdLabel.htmlFor = 'twitch-client-id';
-    clientIdLabel.textContent = 'Twitch Client ID (required for local OAuth)';
+    clientIdLabel.textContent = 'Twitch Client ID';
 
     const clientIdInput = document.createElement('input');
     clientIdInput.id = 'twitch-client-id';
     clientIdInput.type = 'text';
     clientIdInput.autocomplete = 'off';
     clientIdInput.spellcheck = false;
-    clientIdInput.placeholder = 'Your Twitch Developer Application Client ID';
+    clientIdInput.readOnly = true;
+    clientIdInput.placeholder = 'Loaded from local Twitch OAuth configuration';
     clientIdInput.value = storage.get(CLIENT_ID_KEY, '') || '';
-    clientIdInput.addEventListener('change', () => {
-      const nextClientId = clientIdInput.value.trim();
-      const previousClientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
-      if (nextClientId === previousClientId) {
-        clientIdInput.value = nextClientId;
-        return;
-      }
-
-      if (this.token) {
-        this.signOut();
-      }
-      if (nextClientId) {
-        storage.set(CLIENT_ID_KEY, nextClientId);
-      } else {
-        storage.remove(CLIENT_ID_KEY);
-      }
-      clientIdInput.value = nextClientId;
-      this.refreshStatus();
-    });
 
     const clientIdHelp = document.createElement('small');
     clientIdHelp.className = 'field__help';
     clientIdHelp.textContent =
-      `Register this exact OAuth Redirect URL in your Twitch Developer Application: ${buildCanonicalRedirectUri()}. Do not include the query string or fragment.`;
+      'Configured by the local SoR server. Register http://localhost:8080/api/twitch/callback as the Twitch OAuth Redirect URL. The Client Secret stays in ~/.config/sor-stream-control/twitch-oauth-client.json.';
 
     clientIdRow.append(clientIdLabel, clientIdInput, clientIdHelp);
     container.append(clientIdRow);
@@ -257,64 +246,114 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   beginAuth() {
-    const clientId = (storage.get(CLIENT_ID_KEY, '') || '').trim();
-    const redirectUri = buildCanonicalRedirectUri();
-    if (!clientId || clientId === LEGACY_SHARED_CLIENT_ID) {
-      throw new Error(
-        `Twitch OAuth is not configured for this local SoR installation. Open Twitch → Options, enter your own Twitch Developer Application Client ID, and register this exact OAuth Redirect URL: ${redirectUri}`
-      );
-    }
-    const state = `${this.id}:${randomSessionId()}`;
-    storage.set(STATE_KEY, state);
-
-    const params = new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      response_type: 'token',
-      scope: TWITCH_SCOPES.join(' '),
-      state
-    });
-
-    window.location.assign(`https://id.twitch.tv/oauth2/authorize?${params.toString()}`);
+    fetch('/api/twitch/start', {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    })
+      .then(async (response) => {
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || !data.authorizationUrl || !data.client_id) {
+          throw new Error(data.error || 'The SoR local server could not start Twitch sign-in. Configure twitch-oauth-client.json first.');
+        }
+        storage.set(CLIENT_ID_KEY, data.client_id);
+        if (this.clientIdInput) {
+          this.clientIdInput.value = data.client_id;
+        }
+        window.location.assign(data.authorizationUrl);
+      })
+      .catch((error) => {
+        this.reportError(new Error(
+          error?.message || 'Twitch sign-in failed. Check the SoR local server and Twitch OAuth configuration.'
+        ));
+      });
   }
 
-  handleOAuthCallback(params) {
-    const oauthError = params.get('error');
-    if (oauthError) {
-      const description = params.get('error_description') || oauthError;
-      throw new Error(`Twitch authorization failed: ${description}`);
-    }
+  handleOAuthCallback() {
+    throw new Error('Twitch authorization must return through the local SoR callback. Start sign-in again from SoR CAPTURE.');
+  }
 
-    const access = params.get('access_token');
-    if (!access) {
-      throw new Error('Twitch did not return an access token. Check the Twitch Client ID and registered OAuth Redirect URL.');
+  async restoreLocalAuth() {
+    try {
+      const response = await fetch('/api/twitch/session', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      const data = await response.json().catch(() => ({}));
+      if (data.client_id) {
+        storage.set(CLIENT_ID_KEY, data.client_id);
+        if (this.clientIdInput) this.clientIdInput.value = data.client_id;
+      }
+      if (!response.ok) {
+        this.debugLog('Local Twitch auth helper is not configured or could not restore authorization.', {
+          status: response.status,
+          error: data.error || ''
+        });
+        return false;
+      }
+      if (!data.authenticated || !data.access_token) {
+        return false;
+      }
+      this.applyLocalTokenResponse(data);
+      this.debugLog('Restored Twitch authorization from the local SoR auth helper.');
+      return true;
+    } catch (error) {
+      this.debugLog('Could not restore local Twitch authorization.', { error: error?.message || error });
+      return false;
     }
-    const expires = parseInt(params.get('expires_in'), 10) || 3600;
-    const state = params.get('state');
+  }
 
-    const storedState = storage.get(STATE_KEY, null);
-    if (!storedState || storedState !== state) {
-      throw new Error('OAuth state mismatch for Twitch.');
+  applyLocalTokenResponse(data) {
+    const accessToken = typeof data?.access_token === 'string' ? data.access_token.trim() : '';
+    const expiresAt = Number(data?.expires_at);
+    if (!accessToken) {
+      throw new Error('The SoR local server returned no Twitch access token.');
     }
-    storage.remove(STATE_KEY);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      throw new Error('The SoR local server returned an invalid or expired Twitch access token.');
+    }
 
     const tokenData = {
-      accessToken: access,
-      tokenType: params.get('token_type') || 'Bearer',
-      expiresAt: Date.now() + (expires - 60) * 1000
+      accessToken,
+      tokenType: data.token_type || 'bearer',
+      scope: typeof data.scope === 'string' ? data.scope : TWITCH_SCOPES.join(' '),
+      expiresAt,
+      authSource: LOCAL_TOKEN_SOURCE
     };
-
     storage.set(TOKEN_KEY, tokenData);
     this.token = tokenData;
     this.refreshStatus();
+    return tokenData;
+  }
 
-    if (this.messenger.getSessionId()) {
-      this.setState('connecting');
-      this.log('Authorization successful. Connecting to Twitch chat...');
-      this.connectToChat();
-    } else {
-      this.log('Authorization successful. Start a session and press Connect when ready.');
+  async ensureLocalAccessToken() {
+    if (
+      this.token?.authSource === LOCAL_TOKEN_SOURCE &&
+      !this.isTokenExpired() &&
+      Number(this.token.expiresAt) > Date.now() + 60_000
+    ) {
+      return true;
     }
+
+    let response;
+    try {
+      response = await fetch('/api/twitch/session', {
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+    } catch (_) {
+      throw new Error('The SoR local server is unavailable. Restart sor-stream-control.service.');
+    }
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.authenticated || !data.access_token) {
+      throw new Error(data.error || 'Twitch authorization is missing or expired. Sign in again through SoR CAPTURE.');
+    }
+    if (data.client_id) {
+      storage.set(CLIENT_ID_KEY, data.client_id);
+      if (this.clientIdInput) this.clientIdInput.value = data.client_id;
+    }
+    this.applyLocalTokenResponse(data);
+    return true;
   }
 
   isTokenExpired() {
@@ -330,6 +369,7 @@ export class TwitchPlugin extends BasePlugin {
 
   signOut() {
     this.disable();
+    fetch('/api/twitch/signout', { method: 'POST' }).catch(() => {});
     storage.remove(TOKEN_KEY);
     this.token = null;
     this.identity = null;
@@ -347,6 +387,8 @@ export class TwitchPlugin extends BasePlugin {
     }
     const attempt = this.connectionAttempt = (this.connectionAttempt || 0) + 1;
     try {
+      await this.ensureLocalAccessToken();
+      if (attempt !== this.connectionAttempt) return;
       this.debugLog('Validating Twitch token before chat connect');
       await this.validateToken(attempt);
       if (attempt !== this.connectionAttempt) return;
