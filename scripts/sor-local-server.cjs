@@ -16,13 +16,23 @@ const ORIGIN = `http://${HOST}:${PORT}`;
 const LOCAL_HOSTS = new Set([ `${HOST}:${PORT}`, `127.0.0.1:${PORT}`, `localhost:${PORT}` ]);
 const LOCAL_ORIGINS = new Set([...LOCAL_HOSTS].map((host) => `http://${host}`));
 const REDIRECT_URI = process.env.SOR_GOOGLE_REDIRECT_URI || `${ORIGIN}/api/youtube/callback`;
+const TWITCH_REDIRECT_URI = process.env.SOR_TWITCH_REDIRECT_URI || ('http://localhost:' + PORT + '/api/twitch/callback');
 const CONFIG_DIR = path.join(os.homedir(), '.config', 'sor-stream-control');
 const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'youtube-token.json');
+const TWITCH_CLIENT_FILE = path.join(CONFIG_DIR, 'twitch-oauth-client.json');
+const TWITCH_TOKEN_FILE = path.join(CONFIG_DIR, 'twitch-token.json');
 // The Lite integration only reads broadcasts, videos, live chat, and recent
 // subscribers. youtube.readonly authorizes each endpoint used by this client.
 const SCOPES = [
   'https://www.googleapis.com/auth/youtube.readonly'
+];
+const TWITCH_SCOPES = [
+  'chat:read',
+  'chat:edit',
+  'bits:read',
+  'channel:read:subscriptions',
+  'channel:read:redemptions'
 ];
 const pendingAuthorizations = new Map();
 const MIME_TYPES = {
@@ -63,6 +73,88 @@ function loadClientConfig() {
     throw new Error('The Google OAuth JSON must contain client_id and client_secret. Create a Web application OAuth client.');
   }
   return { clientId: client.client_id, clientSecret: client.client_secret };
+}
+
+function loadTwitchClientConfig() {
+  if (!fs.existsSync(TWITCH_CLIENT_FILE)) {
+    throw new Error(`Twitch OAuth client file not found: ${TWITCH_CLIENT_FILE}`);
+  }
+  const parsed = JSON.parse(fs.readFileSync(TWITCH_CLIENT_FILE, 'utf8'));
+  const clientId = String(parsed.client_id || parsed.clientId || '').trim();
+  const clientSecret = String(parsed.client_secret || parsed.clientSecret || '').trim();
+  if (!clientId || !clientSecret) {
+    throw new Error('The Twitch OAuth client file must contain client_id and client_secret.');
+  }
+  return { clientId, clientSecret };
+}
+
+function readTwitchTokenFile() {
+  try {
+    return JSON.parse(fs.readFileSync(TWITCH_TOKEN_FILE, 'utf8'));
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
+function saveTwitchTokenFile(token) {
+  fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+  try { fs.chmodSync(CONFIG_DIR, 0o700); } catch (_) {}
+  const temporary = `${TWITCH_TOKEN_FILE}.${process.pid}.tmp`;
+  fs.writeFileSync(temporary, `${JSON.stringify(token, null, 2)}\\n`, { mode: 0o600 });
+  fs.renameSync(temporary, TWITCH_TOKEN_FILE);
+  try { fs.chmodSync(TWITCH_TOKEN_FILE, 0o600); } catch (_) {}
+}
+
+function removeTwitchTokenFile() {
+  try { fs.unlinkSync(TWITCH_TOKEN_FILE); } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+}
+
+async function exchangeTwitchForm(body) {
+  const response = await fetch('https://id.twitch.tv/oauth2/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams(body)
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(result.message || result.error_description || result.error || `Twitch token endpoint returned HTTP ${response.status}.`);
+    error.status = response.status;
+    throw error;
+  }
+  return result;
+}
+
+async function getFreshTwitchToken() {
+  let saved = readTwitchTokenFile();
+  if (!saved) return null;
+  if (saved.access_token && Number(saved.expires_at) > Date.now() + 60_000) return saved;
+  if (!saved.refresh_token) return null;
+
+  const client = loadTwitchClientConfig();
+  const refreshed = await exchangeTwitchForm({
+    client_id: client.clientId,
+    client_secret: client.clientSecret,
+    grant_type: 'refresh_token',
+    refresh_token: saved.refresh_token
+  });
+  const scopes = Array.isArray(refreshed.scope)
+    ? refreshed.scope.join(' ')
+    : (refreshed.scope || saved.scope || TWITCH_SCOPES.join(' '));
+  saved = {
+    ...saved,
+    access_token: refreshed.access_token,
+    refresh_token: refreshed.refresh_token || saved.refresh_token,
+    token_type: refreshed.token_type || saved.token_type || 'bearer',
+    scope: scopes,
+    expires_at: Date.now() + Math.max((Number(refreshed.expires_in) || 3600) - 60, 0) * 1000,
+    refreshed_at: new Date().toISOString()
+  };
+  if (!saved.access_token) throw new Error('Twitch refresh response did not contain an access token.');
+  saveTwitchTokenFile(saved);
+  return saved;
 }
 
 function readTokenFile() {
@@ -155,6 +247,70 @@ function htmlPage(title, message, isError = false) {
 async function handleApi(req, res, url) {
   assertLocalRequest(req);
 
+  if (req.method === 'GET' && url.pathname === '/api/twitch/start') {
+    let client;
+    try { client = loadTwitchClientConfig(); }
+    catch (error) { sendJson(res, 503, { configured: false, error: error.message }); return; }
+
+    const state = crypto.randomBytes(32).toString('base64url');
+    pendingAuthorizations.set(state, {
+      provider: 'twitch',
+      returnOrigin: `http://${req.headers.host}`,
+      expiresAt: Date.now() + 10 * 60_000
+    });
+    for (const [key, value] of pendingAuthorizations) {
+      if (value.expiresAt <= Date.now()) pendingAuthorizations.delete(key);
+    }
+
+    const authorization = new URL('https://id.twitch.tv/oauth2/authorize');
+    authorization.search = new URLSearchParams({
+      client_id: client.clientId,
+      redirect_uri: TWITCH_REDIRECT_URI,
+      response_type: 'code',
+      scope: TWITCH_SCOPES.join(' '),
+      state
+    }).toString();
+    sendJson(res, 200, {
+      configured: true,
+      authorizationUrl: authorization.toString(),
+      client_id: client.clientId,
+      redirect_uri: TWITCH_REDIRECT_URI
+    });
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/twitch/session') {
+    let client;
+    try { client = loadTwitchClientConfig(); }
+    catch (error) { sendJson(res, 503, { configured: false, authenticated: false, error: error.message }); return; }
+    try {
+      const token = await getFreshTwitchToken();
+      if (!token || !token.access_token) {
+        sendJson(res, 200, { configured: true, authenticated: false, client_id: client.clientId });
+        return;
+      }
+      sendJson(res, 200, {
+        configured: true,
+        authenticated: true,
+        client_id: client.clientId,
+        access_token: token.access_token,
+        token_type: token.token_type || 'bearer',
+        scope: token.scope || TWITCH_SCOPES.join(' '),
+        expires_at: token.expires_at,
+        refresh_supported: Boolean(token.refresh_token)
+      });
+    } catch (error) {
+      sendJson(res, 401, { configured: true, authenticated: false, client_id: client.clientId, error: `Could not refresh the saved Twitch authorization: ${error.message}` });
+    }
+    return;
+  }
+
+  if (req.method === 'POST' && url.pathname === '/api/twitch/signout') {
+    removeTwitchTokenFile();
+    sendJson(res, 200, { signedOut: true });
+    return;
+  }
+
   if (req.method === 'GET' && url.pathname === '/api/youtube/start') {
     let client;
     try { client = loadClientConfig(); }
@@ -164,6 +320,7 @@ async function handleApi(req, res, url) {
     const verifier = crypto.randomBytes(48).toString('base64url');
     const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
     pendingAuthorizations.set(state, {
+      provider: 'youtube',
       verifier,
       returnOrigin: `http://${req.headers.host}`,
       expiresAt: Date.now() + 10 * 60_000
@@ -236,6 +393,68 @@ async function handleApi(req, res, url) {
   sendJson(res, 404, { error: 'Local API route not found.' });
 }
 
+function redirectTwitchToDock(res, pending, result, message = '') {
+  const returnOrigin = pending?.returnOrigin || ('http://localhost:' + PORT);
+  const returnUrl = new URL('/lite/index.html?view=dock', returnOrigin);
+  returnUrl.searchParams.set('twitch_local_auth', result);
+  if (message) returnUrl.searchParams.set('twitch_local_auth_message', String(message).slice(0, 240));
+  res.writeHead(302, {
+    Location: returnUrl.toString(),
+    'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer'
+  });
+  res.end();
+}
+
+async function handleTwitchCallback(req, res, url) {
+  assertLocalRequest(req);
+  const state = url.searchParams.get('state') || '';
+  const pending = pendingAuthorizations.get(state);
+  pendingAuthorizations.delete(state);
+
+  if (!pending || pending.provider !== 'twitch' || pending.expiresAt <= Date.now()) {
+    res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(htmlPage('Twitch authorization expired', 'The authorization state was missing or expired. Return to SoR CAPTURE and start Twitch sign-in again.', true));
+    return;
+  }
+
+  const oauthError = url.searchParams.get('error');
+  if (oauthError) {
+    redirectTwitchToDock(res, pending, 'error', url.searchParams.get('error_description') || oauthError);
+    return;
+  }
+
+  try {
+    const code = url.searchParams.get('code');
+    if (!code) throw new Error('Twitch did not return an authorization code.');
+    const client = loadTwitchClientConfig();
+    const tokenResponse = await exchangeTwitchForm({
+      client_id: client.clientId,
+      client_secret: client.clientSecret,
+      code,
+      grant_type: 'authorization_code',
+      redirect_uri: TWITCH_REDIRECT_URI
+    });
+    if (!tokenResponse.access_token) throw new Error('Twitch token response did not contain an access token.');
+
+    const expiresIn = Number(tokenResponse.expires_in) || 3600;
+    const saved = {
+      access_token: tokenResponse.access_token,
+      refresh_token: tokenResponse.refresh_token || null,
+      token_type: tokenResponse.token_type || 'bearer',
+      scope: Array.isArray(tokenResponse.scope)
+        ? tokenResponse.scope.join(' ')
+        : (tokenResponse.scope || TWITCH_SCOPES.join(' ')),
+      expires_at: Date.now() + Math.max(expiresIn - 60, 0) * 1000,
+      authorized_at: new Date().toISOString()
+    };
+    saveTwitchTokenFile(saved);
+    redirectTwitchToDock(res, pending, 'complete');
+  } catch (error) {
+    redirectTwitchToDock(res, pending, 'error', error.message || 'Twitch authorization code exchange failed.');
+  }
+}
+
 async function handleCallback(req, res, url) {
   const googleError = url.searchParams.get('error');
   const state = url.searchParams.get('state') || '';
@@ -247,7 +466,7 @@ async function handleCallback(req, res, url) {
     res.end(htmlPage('YouTube authorization was not completed', `Google returned: ${googleError}`, true));
     return;
   }
-  if (!pending || pending.expiresAt <= Date.now()) {
+  if (!pending || pending.provider !== 'youtube' || pending.expiresAt <= Date.now()) {
     res.writeHead(400, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(htmlPage('YouTube authorization expired', 'The authorization state was missing or expired. Start sign-in again from SoR CAPTURE.', true));
     return;
@@ -299,6 +518,8 @@ async function serveStatic(req, res, url) {
     part.startsWith('.') ||
     part === 'google-oauth-client.json' ||
     part === 'youtube-token.json' ||
+    part === 'twitch-oauth-client.json' ||
+    part === 'twitch-token.json' ||
     /^client_secret.*\.json$/i.test(part)
   )) {
     res.writeHead(404); res.end('Not found'); return;
@@ -329,6 +550,10 @@ const server = http.createServer(async (req, res) => {
   catch (_) { res.writeHead(400); res.end('Bad request'); return; }
 
   try {
+    if (url.pathname === '/api/twitch/callback' && req.method === 'GET') {
+      await handleTwitchCallback(req, res, url);
+      return;
+    }
     if (url.pathname === '/api/youtube/callback' && req.method === 'GET') {
       await handleCallback(req, res, url);
       return;
@@ -350,6 +575,8 @@ server.listen(PORT, HOST, () => {
   console.log(`SoR STREAM CONTROL: ${ORIGIN}/lite/index.html?view=dock`);
   console.log(`YouTube OAuth redirect URI: ${REDIRECT_URI}`);
   console.log(`Google OAuth client file: ${CLIENT_FILE}`);
+  console.log(`Twitch OAuth redirect URI: ${TWITCH_REDIRECT_URI}`);
+  console.log(`Twitch OAuth client file: ${TWITCH_CLIENT_FILE}`);
   console.log('This server listens on loopback only; it is not exposed to your LAN.');
 });
 
