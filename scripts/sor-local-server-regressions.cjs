@@ -251,7 +251,7 @@ globalThis.fetch = async (input, init = {}) => {
     const callbackResponse = await requestWithHost(
       port,
       `localhost:${port}`,
-      null,
+      'https://id.twitch.tv',
       `/api/twitch/callback?code=fixture-twitch-auth-code&state=${encodeURIComponent(twitchAuthorizationUrl.searchParams.get('state'))}`
     );
     assert.equal(callbackResponse.status, 302, 'Twitch callback must complete and redirect into the same local dock');
