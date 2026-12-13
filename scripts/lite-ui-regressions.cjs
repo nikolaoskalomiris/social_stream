@@ -62,9 +62,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Twitch must resolve official global and channel badge catalogues');
   assert.ok(twitchPluginSource.includes('image_url_2x') && twitchPluginSource.includes('decorateTwitchBadges(payload)'),
     'Twitch badge versions must resolve to official image URLs');
-  assert.doesNotMatch(twitchPluginSource, /async decorateTwitchBadges\\s*\\(/,
+  assert.doesNotMatch(twitchPluginSource, /async\s+decorateTwitchBadges\s*\(/,
     'Twitch badge decoration must not await the Helix catalogue');
-  assert.doesNotMatch(twitchPluginSource, /await this\\.decorateTwitchBadges\\(payload\\)/,
+  assert.doesNotMatch(twitchPluginSource, /await\s+this\.decorateTwitchBadges\s*\(payload\)/,
     'Twitch message publication must not wait for badge artwork');
   assert.ok(youtubePluginSource.includes('isVerified: !!author.isVerified') && youtubePluginSource.includes("role: 'verified'"),
     'YouTube verified status must be retained and rendered as a semantic role');
@@ -540,7 +540,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.ok((await youtubeSuperchat.locator('.activity-item__chips').textContent()).includes('Super Chat'));
     assert.deepEqual(relayPageErrors, [], 'Both OBS dock views must process relay messages without page errors');
     assert.deepEqual(errors, []);
-    console.log('Lite UI: onboarding, session save, URL options, clipboard fallback, reconnect, mobile, guide, popout and OBS layout pass');
+    console.log('Lite UI: onboarding, sessions, URL options, reconnect, mobile, guide, SoR CHAT, two-dock relay, badge delivery and platform rendering pass');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));
