@@ -25,7 +25,7 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 
 For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.html). The recommended SoR workflow keeps capture running in one OBS Custom Browser Dock and displays the private unified chat feed in a second OBS Custom Browser Dock. Standalone overlay mode runs its own capture instead.
 
-1. For local use, start the Node server from the repository root with `node scripts/sor-local-server.cjs`, then open `http://127.0.0.1:8080/lite/index.html?view=dock`. See **Local YouTube OAuth setup** below before signing in to YouTube.
+1. For local use, start the Node server from the repository root with `node scripts/sor-local-server.cjs`, then open `http://localhost:8080/lite/index.html?view=dock`. See **Local YouTube OAuth setup** below before signing in to YouTube.
 2. Generate or enter a session ID, then click **Save session ID** if you want to override the auto-generated value. Keep the session handy for the matching `dock.html` overlay URL.
 3. Sign in to YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
 4. Copy the generated `dock.html?session=YOUR_ID` URL into a second OBS Custom Browser Dock for private chat monitoring. Use a scene Browser Source only when you intentionally want the chat visible to viewers.
@@ -51,13 +51,13 @@ The local SoR deployment uses its own YouTube OAuth code-exchange helper. It doe
    `~/.config/sor-stream-control/google-oauth-client.json`
 
    Restrict the directory and file to your Linux user (`chmod 700 ~/.config/sor-stream-control` and `chmod 600 ~/.config/sor-stream-control/google-oauth-client.json`).
-7. Stop any other server using port 8080, then run `node scripts/sor-local-server.cjs` from the repository root. Open `http://127.0.0.1:8080/lite/index.html?view=dock`.
+7. Stop any other server using port 8080, then run `node scripts/sor-local-server.cjs` from the repository root. Open `http://localhost:8080/lite/index.html?view=dock`.
 
 The helper binds to loopback only, serves the Lite files, handles the Google callback, exchanges authorization codes, and refreshes access tokens. The refresh token and client secret remain in `~/.config/sor-stream-control/`; only short-lived access tokens are exposed to the local page. The OAuth redirect URI in Google Cloud must match exactly.
 
 The local YouTube integration requests only `youtube.readonly`. This is sufficient for the read-only broadcast discovery, video details, live-chat, and recent-subscriber endpoints used by SoR; it does not call `members.list`, so it does not request the separate `youtube.channel-memberships.creator` scope. YouTube Data API usage is quota-based, not billed per request; the documented default is 10,000 quota units per day for most endpoints. An OAuth consent screen left in External **Testing** mode issues refresh tokens that expire after seven days for these YouTube scopes, so testing mode requires periodic reauthorization. Production publishing may trigger Google's verification requirements for sensitive scopes.
 
-Twitch OAuth is separate from YouTube. For this local SoR deployment, register your own regular Twitch Developer Application (not a Twitch Extension), add the exact OAuth Redirect URL shown in **Twitch → Options** (normally `http://127.0.0.1:8080/lite/index.html`), then paste that application's **Client ID** into **Twitch → Options → Twitch Client ID**. The local integration uses Twitch's implicit grant, so it needs the Client ID but does not use a client secret; do not generate or paste a secret into SoR. Each application must use its own registered Client ID and redirect URI.
+Twitch OAuth is separate from YouTube. For this local SoR deployment, register your own regular Twitch Developer Application (not a Twitch Extension), add the exact OAuth Redirect URL shown in **Twitch → Options** (normally `http://localhost:8080/lite/index.html`), then paste that application's **Client ID** into **Twitch → Options → Twitch Client ID**. The local integration uses Twitch's implicit grant, so it needs the Client ID but does not use a client secret; do not generate or paste a secret into SoR. Each application must use its own registered Client ID and redirect URI.
 
 ## SoR broadcast discovery and quota notes
 
@@ -69,7 +69,7 @@ The default discovery interval is 5 seconds. Available options are 2, 3, 5, 10, 
 
 - The iframe bridge supplies overlay transport. An iframe load or a local Activity entry is not an acknowledgement from the destination overlay; verify delivery with a test message in the overlay itself.
 - The Twitch integration defaults to the authenticated channel unless a custom channel name is provided.
-- YouTube refresh tokens are supported through the hosted auth bridge; Twitch still requires re-auth once the implicit-flow token expires.
+- YouTube refresh tokens are handled by the local SoR auth helper and remain stored server-side in `~/.config/sor-stream-control/`; Twitch still requires reauthorization once its implicit-flow access token expires.
 - Kick depends on public metadata endpoints or the Social Stream Kick bridge cache to resolve chatroom IDs, so some channels may still need manual advanced overrides.
 
 ### TikTok LIVE via proxy
