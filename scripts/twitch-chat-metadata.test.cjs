@@ -213,6 +213,7 @@ async function run() {
   const plugin = Object.create(TwitchPlugin.prototype);
   plugin.state = 'connected';
   plugin.connectionAttempt = 12;
+  plugin.chatConnectionGeneration = 4;
   plugin.decorateTwitchBadges = () => {};
   plugin.buildEmoteContext = () => ({ platform: 'twitch' });
   plugin.emotes = {
@@ -236,7 +237,8 @@ async function run() {
   }, { channel: 'stateofreason' });
   await Promise.resolve();
   assert.equal(emoteRenderStarted, true, 'The fixture should pause during asynchronous Twitch emote rendering');
-  plugin.connectionAttempt++;
+  // Automatic reconnect changes the provider epoch without a new manual Connect attempt.
+  plugin.chatConnectionGeneration++;
   plugin.state = 'connected';
   finishEmoteRender('Hello');
   await pendingMessage;

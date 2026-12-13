@@ -70,7 +70,7 @@ for (const outcome of ['response', 'error']) {
             }
         });
         for (const file of ['lite/plugins/basePlugin.js', 'lite/plugins/youtubePlugin.js']) {
-            vm.runInContext(read(file).replace(/^import .*;\\r?\\n/gm, '').replace(/^export /gm, ''), context);
+            vm.runInContext(read(file).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
         }
         vm.runInContext('globalThis.Plugin = YoutubePlugin;', context);
         const plugin = new context.Plugin({ messenger: { getSessionId() { return 'fixture'; } } });
@@ -125,7 +125,7 @@ test('YouTube Lite does not publish an emote render from a replaced chat connect
         storage: { get(key, fallback) { return fallback; }, set() {}, remove() {} }
     });
     for (const file of ['lite/plugins/basePlugin.js', 'lite/plugins/youtubePlugin.js']) {
-        vm.runInContext(read(file).replace(/^import .*;\\r?\\n/gm, '').replace(/^export /gm, ''), context);
+        vm.runInContext(read(file).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, ''), context);
     }
     vm.runInContext('globalThis.Plugin = YoutubePlugin;', context);
     const plugin = new context.Plugin({ messenger: { getSessionId() { return 'fixture'; } } });

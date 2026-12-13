@@ -64,6 +64,7 @@ export class TwitchPlugin extends BasePlugin {
     this.identity = null;
     this.client = null;
     this.connectionAttempt = 0;
+    this.chatConnectionGeneration = 0;
     this.channelUserId = null;
     this.badgeCatalog = null;
     this.badgeCatalogChannelId = null;
@@ -544,6 +545,7 @@ export class TwitchPlugin extends BasePlugin {
   handleChatStatus({ status, meta = {} }) {
     switch (status) {
       case TWITCH_CHAT_STATUS.CONNECTING:
+        this.chatConnectionGeneration = (this.chatConnectionGeneration || 0) + 1;
         if (this.state !== 'connecting') {
           this.setState('connecting');
         }
@@ -853,8 +855,11 @@ export class TwitchPlugin extends BasePlugin {
     }
 
     const connectionAttempt = this.connectionAttempt;
+    const chatConnectionGeneration = this.chatConnectionGeneration || 0;
     const isCurrentConnection = () =>
-      connectionAttempt === this.connectionAttempt && this.state === 'connected';
+      connectionAttempt === this.connectionAttempt &&
+      chatConnectionGeneration === (this.chatConnectionGeneration || 0) &&
+      this.state === 'connected';
     if (!isCurrentConnection()) return;
 
     if ((payload.platform || payload.type) === 'twitch') {
