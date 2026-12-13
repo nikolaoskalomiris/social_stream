@@ -10,7 +10,7 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 
 - One-page experience for managing chat relays.
 - Session generator with clipboard-ready dock link.
-- YouTube live chat streams by default, with polling available in the YouTube source settings.
+- YouTube live chat supports polling and the optional Streaming API (beta). Fresh Lite setups enable streaming by default; existing sessions/tokens default to polling unless a saved preference already exists.
 - Direct Twitch chat integration via `tmi.js`.
 - Kick chat via public metadata lookup plus direct WebSocket subscription.
 - A proxy-based TikTok integration exists, but its card is currently hidden by the Lite stylesheet.
