@@ -27,7 +27,7 @@ for (const outcome of ['response', 'error']) {
         vm.runInContext('globalThis.Plugin = YoutubePlugin;', context);
         const plugin = new context.Plugin({ messenger: { getSessionId() { return 'fixture'; } } });
         plugin.isTokenValid = () => true;
-        plugin.token = { accessToken: 'fixture' };
+        plugin.token = { accessToken: 'fixture', authSource: 'sor-local-server', expiresAt: Date.now() + 120000 };
         plugin.state = 'connected';
         plugin.liveChatId = 'old-chat';
         plugin.transformAndPublish = async item => published.push(item.id);
