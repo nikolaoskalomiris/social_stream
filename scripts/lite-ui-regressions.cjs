@@ -521,7 +521,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     } catch (error) {
       const dockState = await Promise.all([relayCapture, relayChat, relayOtherSession].map(async dockPage => ({
         url: dockPage.url(),
-        relayFrameLoaded: await dockPage.evaluate(() => Boolean(document.getElementById('dock-relay')?.contentWindow)),
+        relayFrameSrc: await dockPage.locator('#dock-relay').getAttribute('src').catch(() => null),
+        relayStatus: await dockPage.locator('#session-indicator').getAttribute('title').catch(() => null),
         activityCount: await dockPage.locator('#activity-log .activity-item').count().catch(() => -1)
       })));
       throw new Error(`${error.message}\nMock relay trace: ${JSON.stringify(mockRelayTrace)}\nDock state: ${JSON.stringify(dockState)}`);
