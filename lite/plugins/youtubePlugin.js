@@ -772,13 +772,16 @@ export class YoutubePlugin extends BasePlugin {
         return;
       }
 
-      this.setState('connecting');
+      // Automatic discovery runs in the background. Keep the existing
+      // waiting state so the manual Connect control and status label stay stable.
       void this.setupLiveChat();
     }, this.broadcastDiscoveryIntervalMs);
   }
 
   waitForBroadcast() {
-    this.setState('waiting', { message: 'Waiting for an active YouTube broadcast.' });
+    if (this.state !== 'waiting') {
+      this.setState('waiting', { message: 'Waiting for an active YouTube broadcast.' });
+    }
 
     if (!this.broadcastWaitingLogged) {
       const intervalMessage = this.broadcastDiscoveryIntervalMs > 0
