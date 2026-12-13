@@ -132,7 +132,8 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   };
 
   plugin.startListening();
-  assert.deepEqual(startOptions, { chatId: 'fixture-chat' },
+  assert.equal(startOptions.chatId, 'fixture-chat');
+  assert.equal(Object.prototype.hasOwnProperty.call(startOptions, 'token'), false,
     'The stream client must use the local token provider instead of pinning a possibly stale start token');
 
   const token = await streamOptions.tokenProvider();
