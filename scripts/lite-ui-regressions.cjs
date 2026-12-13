@@ -10,9 +10,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     appSource.includes('Twitch authorization completed. The Twitch source card shows the chat connection status.'),
     'Twitch OAuth completion must not imply that chat is still connecting; the source card owns live connection status'
   );
-  assert.doesNotMatch(
-    appSource,
-    /Twitch authorization completed\\. Connecting to chat\\.\\.\\./,
+  assert.ok(
+    !appSource.includes('Twitch authorization completed. Connecting to chat...'),
     'The callback must not leave a stale connecting notification after authorization completes'
   );
   assert.doesNotMatch(
