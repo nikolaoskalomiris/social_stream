@@ -34,8 +34,16 @@ const MOCK_RELAY_HTML = `<!doctype html>
   const twitchChatSource = fs.readFileSync('providers/twitch/chatClient.js', 'utf8');
   const bundledTmiSource = fs.readFileSync('shared/vendor/tmi.js', 'utf8');
   const appSource = fs.readFileSync('lite/app.js', 'utf8');
+  const guideSource = fs.readFileSync('lite/guide.html', 'utf8');
+  const readmeSource = fs.readFileSync('lite/README.md', 'utf8');
   const styleSource = fs.readFileSync('lite/styles.css', 'utf8');
   const indexSource = fs.readFileSync('lite/index.html', 'utf8');
+  assert.doesNotMatch(appSource, /kick/i, 'Lite Capture must not import or register Kick');
+  assert.doesNotMatch(styleSource, /kick/i, 'Lite Capture must not include Kick-only message styling');
+  assert.doesNotMatch(guideSource, /kick/i, 'The Lite setup guide must not advertise Kick');
+  assert.doesNotMatch(readmeSource, /kick/i, 'The Lite README must not advertise Kick');
+  assert.equal(fs.existsSync('lite/plugins/kickPlugin.js'), false, 'The Lite Kick plugin must be removed');
+
   assert.ok(
     appSource.includes("updateSessionStatus('Twitch authorization completed.', 'success');"),
     'Twitch authorization completion notice should be concise'
@@ -216,12 +224,12 @@ const MOCK_RELAY_HTML = `<!doctype html>
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('http://127.0.0.1:4249/lite/index.html');
-    await page.locator('.source-card').nth(3).waitFor({ state: 'attached' });
-    assert.equal(await page.locator('.source-card').count(), 4);
+    await page.locator('.source-card').nth(2).waitFor({ state: 'attached' });
+    assert.equal(await page.locator('.source-card').count(), 3);
     assert.ok(!(await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'),
       'The Capture page must retain its existing system-font appearance');
     assert.equal(await page.locator('#quick-start').getAttribute('open'), '');
-    assert.equal(await page.locator('.source-options:visible').count(), 3);
+    assert.equal(await page.locator('.source-options:visible').count(), 2);
     assert.equal(await page.locator('[data-plugin-id="tiktok"]').isVisible(), false);
     await page.getByRole('button', { name: 'YouTube options', exact: true }).click();
     assert.equal(await page.getByLabel('Live Chat ID or Video ID (optional)', { exact: true }).isVisible(), true);
@@ -271,12 +279,24 @@ const MOCK_RELAY_HTML = `<!doctype html>
     await page.locator('#session-copy').click();
     await page.waitForFunction(() => document.activeElement.id === 'session-url');
     assert.equal(await page.locator('#session-url').evaluate(el => el.selectionEnd - el.selectionStart), updated.href.length);
+    await page.evaluate(() => {
+      window.__sorOriginalMathRandom = Math.random;
+      Math.random = () => 0;
+    });
     await page.locator('#session-test').click();
+    await page.evaluate(() => {
+      Math.random = window.__sorOriginalMathRandom;
+      delete window.__sorOriginalMathRandom;
+    });
+    assert.ok(
+      (await page.locator('#activity-log').textContent()).includes('Thanks for keeping the stream fun tonight!'),
+      'Send test message must use the remaining YouTube/Twitch presets, not Kick'
+    );
     assert.match(await page.locator('#session-status').textContent(), /Check|check/);
     await page.locator('#quick-start summary').click();
     await page.waitForFunction(() => localStorage.getItem('ssn-lite::guide.quickStartOpen') === 'false');
     await page.reload();
-    await page.locator('.source-card').nth(3).waitFor({ state: 'attached' });
+    await page.locator('.source-card').nth(2).waitFor({ state: 'attached' });
     assert.equal(await page.locator('#quick-start').getAttribute('open'), null);
     assert.equal(new URL(await page.locator('#session-url').inputValue()).searchParams.get('session'), 'fixture-session');
     await page.getByRole('button', { name: 'YouTube options', exact: true }).click();
@@ -569,7 +589,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
     const obs = await context.newPage();
     await obs.addInitScript(() => { window.obsstudio = {}; });
     await obs.goto('http://127.0.0.1:4249/lite/index.html');
-    await obs.locator('.source-card').nth(3).waitFor({ state: 'attached' });
+    await obs.locator('.source-card').nth(2).waitFor({ state: 'attached' });
     assert.equal(await obs.locator('#quick-start').isVisible(), false);
     assert.equal(await obs.locator('#session-test').isVisible(), true);
 

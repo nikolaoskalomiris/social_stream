@@ -8,7 +8,6 @@ import { YoutubePlugin } from './plugins/youtubePlugin.js';
 import { YoutubeStreamingPlugin } from './plugins/youtubeStreamingPlugin.js';
 import { TwitchPlugin } from './plugins/twitchPlugin.js';
 import { TikTokPlugin } from './plugins/tiktokPlugin.js';
-import { KickPlugin } from './plugins/kickPlugin.js';
 import { FacebookPlugin } from './plugins/facebookPlugin.js';
 import { FACEBOOK_ENABLED } from './features.js';
 
@@ -373,21 +372,6 @@ const testMessagePresets = [
     vip: true,
     chatbadges: ['https://socialstream.ninja/icons/bot.png', 'https://socialstream.ninja/icons/announcement.png']
   }),
-  () => ({
-    type: 'kick',
-    chatname: `KickSubscriber${Math.floor(Math.random() * 900) + 100}`,
-    chatmessage: 'Loving the overlay tonight, keep the games coming!',
-    chatimg: 'https://files.kick.com/profile-images/default-avatar.png',
-    chatbadges: ['https://files.kick.com/badges/subscriber.png']
-  }),
-  () => ({
-    type: 'kick',
-    chatname: 'KickSupporter',
-    chatmessage: 'Dropped a few Kicks to keep the hype rolling!',
-    chatimg: '',
-    hasDonation: '25 Kicks',
-    event: 'supporter'
-  })
 ];
 
 const AVATAR_FALLBACK_SRC = '../unknown.png';
@@ -399,7 +383,6 @@ const PLATFORM_ICON_MAP = {
   youtubeshorts: '../sources/images/youtubeshorts.png',
   twitch: '../sources/images/twitch.png',
   tiktok: '../sources/images/tiktok.png',
-  kick: '../sources/images/kick.png',
   discord: '../sources/images/discord.png',
   facebook: '../sources/images/facebook.png',
   zoom: '../sources/images/zoom.png',
@@ -412,7 +395,6 @@ const PLATFORM_LABEL_MAP = {
   youtubeshorts: 'YouTube Shorts',
   twitch: 'Twitch',
   tiktok: 'TikTok',
-  kick: 'Kick',
   discord: 'Discord',
   facebook: 'Facebook',
   zoom: 'Zoom',
@@ -1999,17 +1981,6 @@ function mountAllPlugins() {
   elements.sourceList.innerHTML = '';
   plugins.forEach((plugin) => {
     plugin.mount(elements.sourceList);
-    if (plugin.id === 'kick' && !plugin.settingsNode.querySelector('[data-obs-kick-auto]')) {
-      const label = document.createElement('label');
-      label.className = 'checkbox';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.dataset.obsKickAuto = '';
-      input.checked = storage.get('obs.kickAutoConnect', false) === true;
-      input.addEventListener('change', () => storage.set('obs.kickAutoConnect', input.checked));
-      label.append(input, document.createTextNode('Reconnect this Kick channel automatically in OBS modes'));
-      plugin.settingsNode.appendChild(label);
-    }
   });
 }
 
@@ -2290,15 +2261,6 @@ async function init() {
         onStatus: ({ kind = 'debug', plugin, state }) => addActivity({ kind, plugin, message: `Status changed: ${state}`, timestamp: Date.now() }),
         autoConnect: true,
         controls: { connect: true, disconnect: true }
-      }),
-      new KickPlugin({
-        messenger,
-        emotes,
-        icon: '../sources/images/kick.png',
-        debug: debugEnabled,
-        autoConnect: (isStandaloneOverlay || isObsDockView) && storage.get('obs.kickAutoConnect', false) === true && Boolean(storage.get('kick.channel', '')),
-        onActivity: addActivity,
-        onStatus: ({ plugin, state }) => addActivity({ kind: 'debug', plugin, message: `Status changed: ${state}`, timestamp: Date.now() })
       }),
       new TikTokPlugin({
         messenger,

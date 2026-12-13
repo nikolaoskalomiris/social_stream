@@ -57,17 +57,17 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
   }
   try {
     browser = await chromium.launch({ headless: true });
-    for (const provider of ['youtube', 'kick', 'twitch']) {
+    for (const provider of ['youtube', 'twitch']) {
       for (const kind of ['probe', 'literal', 'emote']) {
         await check(provider + ': ' + kind + ' through source handler and preview', async page => {
           const input = kind === 'probe' ? probe : kind === 'literal' ? literal
-            : provider === 'kick' ? '[emote:25:Kappa] Hello' : 'Kappa Hello';
+            : 'Kappa Hello';
           const source = provider === 'twitch'
             ? await providerMessage(page, input, kind === 'emote' ? { 25: ['0-4'] } : undefined)
             : null;
           const result = await page.evaluate(async ({ provider, kind, input, source, pixel }) => {
             const module = await import('/lite/plugins/' + provider + 'Plugin.js');
-            const Plugin = module.YoutubePlugin || module.KickPlugin || module.TwitchPlugin;
+            const Plugin = module.YoutubePlugin || module.TwitchPlugin;
             const sent = [], logs = [], activities = [], emoteInputs = [];
             const plugin = new Plugin({
               messenger: { send: payload => sent.push(JSON.parse(JSON.stringify(payload))) },
@@ -101,11 +101,6 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
               };
               await plugin.pollChat();
               plugin.stopListening();
-            } else if (provider === 'kick') {
-              plugin.resolveSenderDetails = async () => ({}); // Only profile network enrichment is mocked.
-              plugin.handleWsMessage({ data: JSON.stringify({ event: 'App\\Events\\ChatMessageEvent', data: JSON.stringify({
-                id: 'offline-message', type: 'message', content: input, sender: { username: 'Test viewer' }
-              }) }) });
             } else {
               await plugin.handleChatMessage(source);
             }
@@ -123,14 +118,10 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
           assert.equal(result.sent.length, 1, 'Handler must actually publish');
           assert.deepEqual(result.errors, []);
           assert.equal(result.hits, 0, 'Preview executed JavaScript');
-          const expectedPreview = kind === 'emote' ? (provider === 'kick' ? ':Kappa: Hello' : 'Kappa Hello') : input;
+          const expectedPreview = kind === 'emote' ? 'Kappa Hello' : input;
           assert.equal(result.sent[0].previewText, expectedPreview, 'Raw preview changed');
-          if (provider === 'kick') {
-            assert.ok(result.logs.some(log => log.detail?.preview === expectedPreview.slice(0, 80)), 'Base preview lost literal text');
-          } else {
-            const name = provider === 'twitch' ? 'AuditViewer' : 'Test viewer';
-            assert.ok(result.logs.some(log => log.message === name + ': ' + expectedPreview), 'Formatted preview lost literal text');
-          }
+          const name = provider === 'twitch' ? 'AuditViewer' : 'Test viewer';
+          assert.ok(result.logs.some(log => log.message === name + ': ' + expectedPreview), 'Formatted preview lost literal text');
           if (kind === 'emote') {
             assert.equal(result.emotes, 1, 'Emote HTML was lost');
             if (provider === 'youtube') assert.deepEqual(result.emoteInputs, ['Kappa Hello']);
@@ -182,12 +173,12 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
       assert.deepEqual(result, { attack: 'PREVIEW_PROBE ', rich: 'Hello & café ', encoded: '<b>literal</b> &lt;i&gt;', roundTrip: probe, empty: '' });
     });
 
-    for (const provider of ['youtube', 'kick', 'twitch']) {
+    for (const provider of ['youtube', 'twitch']) {
       for (const textonly of [true, false]) {
         await check(provider + ': missing preview fallback, textonly=' + textonly, async page => {
           const result = await page.evaluate(async ({ provider, textonly, probe, pixel }) => {
             const module = await import('/lite/plugins/' + provider + 'Plugin.js');
-            const Plugin = module.YoutubePlugin || module.KickPlugin || module.TwitchPlugin;
+            const Plugin = module.YoutubePlugin || module.TwitchPlugin;
             const sent = [], logs = [];
             const plugin = new Plugin({ messenger: { send: payload => sent.push(payload) } });
             if (provider === 'twitch') plugin.state = 'connected';

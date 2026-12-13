@@ -12,7 +12,6 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 - Session generator with clipboard-ready dock link.
 - YouTube live chat supports polling and the optional Streaming API (beta). Fresh Lite setups enable streaming by default; existing sessions/tokens default to polling unless a saved preference already exists.
 - Direct Twitch chat integration via `tmi.js`.
-- Kick chat via public metadata lookup plus direct WebSocket subscription.
 - A proxy-based TikTok integration exists, but its card is currently hidden by the Lite stylesheet.
 - Activity log for connection and transport events.
 - Dedicated SoR CHAT dock with compact Twitch and YouTube message rendering, fed by a session-scoped loopback relay from SoR Capture.
@@ -28,7 +27,7 @@ For the user-facing walkthrough, open [Setup guide and troubleshooting](./guide.
 
 1. For local use, start the Node server from the repository root with `node scripts/sor-local-server.cjs`, then open `http://localhost:8080/lite/index.html?view=dock`. See **Local YouTube OAuth setup** below before signing in to YouTube.
 2. Generate or enter a session ID, then click **Save session ID** if you want to override the auto-generated value. Keep the session handy for the matching `dock.html` overlay URL.
-3. Sign in to YouTube or Twitch, or configure Kick using **Options**, then connect. Signed-in YouTube/Twitch users can disconnect and reconnect without signing out.
+3. Sign in to YouTube or Twitch, then connect. You can disconnect and reconnect without signing out.
 4. In **Run entirely inside OBS**, add the generated **SoR Capture dock URL** (`view=dock`) as the first OBS Custom Browser Dock. Sign in and connect YouTube/Twitch in this dock.
 5. Add the generated **SoR CHAT dock URL** (`view=activity`) as a second Custom Browser Dock. Both URLs include the same explicit session ID; keep both docks loaded. The `dock.html?session=YOUR_ID` Chat Overlay Link is for an audience-facing scene Browser Source, not private monitoring.
 
@@ -96,7 +95,6 @@ The default discovery interval is 5 seconds. Available options are 2, 3, 5, 10, 
 - SoR Capture and SoR CHAT dock URLs each carry the same `session` query parameter, so the two docks do not rely on sharing browser local storage.
 - The Twitch integration defaults to the authenticated channel unless a custom channel name is provided.
 - YouTube and Twitch refresh tokens are handled by the local SoR auth helper and remain stored server-side in `~/.config/sor-stream-control/`.
-- Kick depends on public metadata endpoints or the Social Stream Kick bridge cache to resolve chatroom IDs, so some channels may still need manual advanced overrides.
 
 ### TikTok LIVE via proxy
 
@@ -127,7 +125,6 @@ lite/
     |-- youtubePlugin.js          # YouTube Data API integration
     |-- youtubeStreamingPlugin.js # YouTube streaming API integration
     |-- twitchPlugin.js           # Twitch chat (tmi.js) integration
-    |-- kickPlugin.js             # Kick chat integration
     `-- tiktokPlugin.js           # TikTok proxy-backed integration
 
 shared/

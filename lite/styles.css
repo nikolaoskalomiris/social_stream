@@ -861,13 +861,6 @@ body.standalone-overlay.overlay-setup { background: #0b0d12; overflow: auto; }
   vertical-align: middle;
 }
 
-.activity-item__message img.kick-emote {
-  max-height: 32px;
-}
-
-.activity-item__message img.kick-sticker {
-  max-height: 96px;
-}
 
 .activity-item__message a {
   color: var(--accent);
@@ -1633,11 +1626,6 @@ body.activity-popout .activity-item__message img {
   vertical-align: -0.38em;
 }
 
-body.activity-popout .activity-item__message img.kick-sticker {
-  max-height: 5em;
-  height: auto;
-  vertical-align: middle;
-}
 
 body.activity-popout .activity-item__media {
   display: inline-block;
