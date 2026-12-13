@@ -2033,6 +2033,20 @@ async function processOAuthCallback(pluginMap) {
     return;
   }
 
+  if (localAuthUrl.searchParams.has('twitch_local_auth')) {
+    const result = localAuthUrl.searchParams.get('twitch_local_auth');
+    const message = localAuthUrl.searchParams.get('twitch_local_auth_message') || '';
+    localAuthUrl.searchParams.delete('twitch_local_auth');
+    localAuthUrl.searchParams.delete('twitch_local_auth_message');
+    history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
+    if (result === 'complete') {
+      updateSessionStatus('Twitch authorization completed. Connecting to chat...', 'success');
+    } else {
+      updateSessionStatus(message ? `Twitch authorization failed: ${message}` : 'Twitch authorization failed. Start sign-in again from SoR CAPTURE.', 'warn');
+    }
+    return;
+  }
+
   const handleParams = async (params) => {
     const state = params.get('state') || '';
     const provider = state.split(':')[0];
@@ -2234,6 +2248,10 @@ async function init() {
     const youtubePlugin = pluginMap.get('youtube');
     if (youtubePlugin && typeof youtubePlugin.restoreLocalAuth === 'function') {
       await youtubePlugin.restoreLocalAuth();
+    }
+    const twitchPlugin = pluginMap.get('twitch');
+    if (twitchPlugin && typeof twitchPlugin.restoreLocalAuth === 'function') {
+      await twitchPlugin.restoreLocalAuth();
     }
   }
 
