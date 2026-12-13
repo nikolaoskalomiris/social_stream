@@ -101,7 +101,7 @@ function saveTwitchTokenFile(token) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
   try { fs.chmodSync(CONFIG_DIR, 0o700); } catch (_) {}
   const temporary = `${TWITCH_TOKEN_FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(temporary, `${JSON.stringify(token, null, 2)}\\n`, { mode: 0o600 });
+  fs.writeFileSync(temporary, `${JSON.stringify(token, null, 2)}\n`, { mode: 0o600 });
   fs.renameSync(temporary, TWITCH_TOKEN_FILE);
   try { fs.chmodSync(TWITCH_TOKEN_FILE, 0o600); } catch (_) {}
 }
