@@ -15,6 +15,7 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 - Kick chat via public metadata lookup plus direct WebSocket subscription.
 - A proxy-based TikTok integration exists, but its card is currently hidden by the Lite stylesheet.
 - Activity log for connection and transport events.
+- Dedicated SoR CHAT pop-out with compact Twitch and YouTube message rendering.
 - Explicit OBS dock mode (`?view=dock`) with source and session settings available.
 - Configurable YouTube broadcast discovery (2/3/5/10/30/60 seconds, or Never) that automatically reconnects when the live-chat ID becomes available.
 - SoR default chat theme: neutral charcoal background, Inter typography, and readable message colors.

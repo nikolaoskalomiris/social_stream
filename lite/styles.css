@@ -20,7 +20,7 @@ body {
   min-height: 100vh;
   background: linear-gradient(180deg, #202124 0%, #191A1C 100%);
   color: var(--text-primary);
-  font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   line-height: 1.5;
 }
 
@@ -1560,7 +1560,7 @@ body.activity-popout .activity-item__badge {
   border-radius: 3px;
   background: rgba(255, 255, 255, 0.16);
   color: #EFEFF1;
-  font-family: "Inter", sans-serif;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 700;
   line-height: 1;

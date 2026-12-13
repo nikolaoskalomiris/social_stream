@@ -1277,7 +1277,8 @@ function buildChipRow(payload) {
   }
 
   if (payload.bits) {
-    const bitsLabel = `${payload.bits} bits`;
+    const bitsValue = Number(payload.bits);
+    const bitsLabel = `${bitsValue} bit${bitsValue === 1 ? '' : 's'}`;
     if (!chips.some((chip) => chip.label === bitsLabel)) {
       chips.push({ className: 'activity-chip activity-chip--bits', label: bitsLabel });
     }

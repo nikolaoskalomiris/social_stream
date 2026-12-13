@@ -30,6 +30,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     'The shared chat font must load Inter weights 400–700');
   assert.ok(!/Oxanium/i.test(indexSource) && !/Oxanium/i.test(styleSource),
     'Oxanium must not be used by the shared chat UI');
+  assert.ok(indexSource.includes('Open SoR CHAT'),
+    'The Private Chat launcher should use the SoR CHAT name');
   assert.ok(twitchChatSource.includes('nameColor: resolveTwitchNameColor('),
     'Twitch IRC name colours and deterministic fallbacks must be normalized');
   assert.ok(twitchChatSource.includes('badgeInfo: extractBadgeInfo(tags)'),
@@ -74,6 +76,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.goto('http://127.0.0.1:4249/lite/index.html');
     await page.locator('.source-card').nth(3).waitFor({ state: 'attached' });
     assert.equal(await page.locator('.source-card').count(), 4);
+    assert.ok(!(await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'),
+      'The Capture page must retain its existing system-font appearance');
     assert.equal(await page.locator('#quick-start').getAttribute('open'), '');
     assert.equal(await page.locator('.source-options:visible').count(), 3);
     assert.equal(await page.locator('[data-plugin-id="tiktok"]').isVisible(), false);
