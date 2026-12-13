@@ -87,7 +87,7 @@ const pixel = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAw
               plugin.liveChatId = 'offline-chat';
               plugin.token = {
                 accessToken: 'offline-placeholder',
-                expiresAt: Date.now() + 60000,
+                expiresAt: Date.now() + 300000,
                 authSource: 'sor-local-server'
               };
               window.fetch = async url => {
