@@ -121,6 +121,13 @@ const MOCK_RELAY_HTML = `<!doctype html>
     const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
     await context.route('**/*', route => {
       const requestUrl = route.request().url();
+      if (requestUrl.startsWith('http://127.0.0.1:4249/__mock-vdo-relay/')) {
+        return route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: MOCK_RELAY_HTML
+        });
+      }
       if (requestUrl.startsWith('http://127.0.0.1:4249/')) return route.continue();
       if (requestUrl.startsWith('https://vdo.socialstream.ninja/')) {
         return route.fulfill({
@@ -165,6 +172,35 @@ const MOCK_RELAY_HTML = `<!doctype html>
         frame.contentWindow.postMessage({ __sorMockRelayDeliver: payload }, '*');
         return true;
       }, packet.payload)));
+    });
+    await context.addInitScript(() => {
+      if (window.top !== window) return;
+      const descriptor = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'src');
+      if (!descriptor?.get || !descriptor?.set) {
+        throw new Error('Cannot intercept the dock relay iframe src property in this browser.');
+      }
+      Object.defineProperty(HTMLIFrameElement.prototype, 'src', {
+        configurable: descriptor.configurable,
+        enumerable: descriptor.enumerable,
+        get() {
+          return descriptor.get.call(this);
+        },
+        set(value) {
+          if (this.id === 'dock-relay') {
+            try {
+              const target = new URL(String(value), window.location.href);
+              if (target.hostname === 'vdo.socialstream.ninja') {
+                target.protocol = window.location.protocol;
+                target.hostname = window.location.hostname;
+                target.port = window.location.port;
+                target.pathname = '/__mock-vdo-relay/';
+                return descriptor.set.call(this, target.href);
+              }
+            } catch (_) {}
+          }
+          return descriptor.set.call(this, value);
+        }
+      });
     });
 
     const page = await context.newPage();
