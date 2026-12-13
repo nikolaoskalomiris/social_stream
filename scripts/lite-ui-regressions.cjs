@@ -26,7 +26,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     !appSource.includes('YouTube authorization completed. Checking your live broadcast...'),
     'YouTube completion notice must not include unnecessary follow-up text'
   );
-  assert.match(indexSource, /fonts\\.googleapis\\.com\\/css2\\?family=Inter:wght@400;500;600;700&display=swap/,
+  assert.match(indexSource, /fonts\.googleapis\.com\/css2\?family=Inter:wght@400;500;600;700&display=swap/,
     'The shared chat font must load Inter weights 400–700');
   assert.ok(!/Oxanium/i.test(indexSource) && !/Oxanium/i.test(styleSource),
     'Oxanium must not be used by the shared chat UI');
