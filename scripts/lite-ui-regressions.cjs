@@ -135,14 +135,25 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
 
       const connectDisabledMutations = [];
       const statusMutations = [];
+      const streamLabelMutations = [];
       const connectObserver = new MutationObserver(records => {
         connectDisabledMutations.push(...records.map(record => record.attributeName));
       });
       const statusObserver = new MutationObserver(records => {
         statusMutations.push(...records.map(record => record.type));
       });
+      const streamLabelObserver = new MutationObserver(records => {
+        streamLabelMutations.push(...records.map(record => record.type));
+      });
       connectObserver.observe(youtube.connectBtn, { attributes: true, attributeFilter: ['disabled'] });
       statusObserver.observe(youtube.statusNode, { childList: true, characterData: true, subtree: true });
+      streamLabelObserver.observe(youtube.streamLabel, {
+        attributes: true,
+        attributeFilter: ['hidden'],
+        childList: true,
+        characterData: true,
+        subtree: true
+      });
 
       const twitchHost = document.createElement('div');
       document.body.append(twitchHost);
@@ -165,6 +176,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         youtube.stopBroadcastDiscovery();
         connectObserver.disconnect();
         statusObserver.disconnect();
+        streamLabelObserver.disconnect();
       }
 
       const twitchAfter = {
@@ -182,6 +194,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         youtubeConnectHidden: youtube.connectBtn.hidden,
         connectDisabledMutations,
         statusMutations,
+        streamLabelMutations,
         twitchBefore,
         twitchAfter
       };
@@ -197,6 +210,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(discoveryUi.youtubeConnectHidden, false);
     assert.deepEqual(discoveryUi.connectDisabledMutations, [], 'Background discovery must not toggle the manual Connect button');
     assert.deepEqual(discoveryUi.statusMutations, [], 'The Waiting for broadcast status must not be rewritten on each check');
+    assert.deepEqual(discoveryUi.streamLabelMutations, [], 'The secondary YouTube broadcast label must not be rewritten or toggled on each check');
     assert.deepEqual(discoveryUi.twitchAfter, discoveryUi.twitchBefore, 'YouTube discovery must not alter Twitch controls or status');
     fs.mkdirSync('artifacts/lite-review', { recursive: true });
     await page.screenshot({ path: 'artifacts/lite-review/desktop.png', fullPage: true });
