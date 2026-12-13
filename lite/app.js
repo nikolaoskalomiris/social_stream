@@ -812,7 +812,7 @@ function handleCopyLink() {
   }
 }
 
-function addActivity(entry) {
+function addActivity(entry, { publishToLocalRelay = true } = {}) {
   const normalized = normalizeActivityEntry(entry);
   if (!normalized) {
     debugActivityTrace('Activity entry dropped', { entry: snapshotActivityEntryForDebug(entry) });
@@ -842,7 +842,7 @@ function addActivity(entry) {
 
   renderActivity();
 
-  if (normalized.kind === 'event' && !isActivityPopoutView && !isStandaloneOverlay) {
+  if (publishToLocalRelay && normalized.kind === 'event' && !isActivityPopoutView && !isStandaloneOverlay) {
     localChatRelay.publish(normalized.payload);
   }
 
@@ -1921,7 +1921,7 @@ function handleRelayMessage(message) {
       payload,
       timestamp: payload.timestamp || Date.now(),
       id: payload.id
-    });
+    }, { publishToLocalRelay: false });
   });
 }
 
@@ -1933,6 +1933,7 @@ function handleSendTestMessage() {
 
   const message = createTestMessage();
   messenger.send(message);
+  localChatRelay.publish(message);
   handleRelayMessage(message);
 
   addActivity({
