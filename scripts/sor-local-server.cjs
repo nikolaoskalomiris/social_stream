@@ -35,6 +35,10 @@ const TWITCH_SCOPES = [
   'channel:read:redemptions'
 ];
 const pendingAuthorizations = new Map();
+const chatRelayRooms = new Map();
+const CHAT_RELAY_HISTORY_LIMIT = 100;
+const CHAT_RELAY_MAX_PAYLOAD_BYTES = 128 * 1024;
+const CHAT_RELAY_MAX_ROOMS = 64;
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -253,6 +257,113 @@ function htmlPage(title, message, isError = false) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
   return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><body style="margin:0;padding:2rem;background:#202124;color:#e8edf4;font:16px/1.5 system-ui,sans-serif"><main style="max-width:42rem;margin:5vh auto;padding:2rem;background:#28292c;border-radius:14px"><h1>${escape(title)}</h1><p>${escape(message)}</p>${isError ? '<p>Return to the SoR CAPTURE dock, check the local authentication setup, and try again.</p>' : '<p>You can close this tab and return to OBS.</p>'}<p><a style="color:#8ab4f8" href="/lite/index.html?view=dock">Open SoR STREAM CONTROL</a></p></main></body></html>`;
+}
+
+
+function getChatRelaySession(url) {
+  const sessionId = (url.searchParams.get('session') || '').trim();
+  if (!sessionId || sessionId.length > 160 || /[\u0000-\u001f]/.test(sessionId)) {
+    const error = new Error('A valid chat relay session ID is required.');
+    error.status = 400;
+    throw error;
+  }
+  return sessionId;
+}
+
+function getChatRelayRoom(sessionId) {
+  let room = chatRelayRooms.get(sessionId);
+  if (room) return room;
+  if (chatRelayRooms.size >= CHAT_RELAY_MAX_ROOMS) {
+    const evictable = [...chatRelayRooms.entries()]
+      .filter(([, candidate]) => candidate.subscribers.size === 0)
+      .sort((a, b) => a[1].lastActivity - b[1].lastActivity)[0];
+    if (!evictable) {
+      const error = new Error('The local chat relay is at capacity. Close an unused chat dock and retry.');
+      error.status = 503;
+      throw error;
+    }
+    chatRelayRooms.delete(evictable[0]);
+  }
+  room = { subscribers: new Set(), events: [], nextEventId: 1, lastActivity: Date.now() };
+  chatRelayRooms.set(sessionId, room);
+  return room;
+}
+
+function writeChatRelayEvent(res, event) {
+  if (!res.destroyed && !res.writableEnded) {
+    res.write(`id: ${event.id}\ndata: ${JSON.stringify(event.message)}\n\n`);
+  }
+}
+
+function handleChatRelayEvents(req, res, url) {
+  assertLocalRequest(req);
+  const sessionId = getChatRelaySession(url);
+  const room = getChatRelayRoom(sessionId);
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-store, no-transform',
+    'Connection': 'keep-alive',
+    'X-Accel-Buffering': 'no'
+  });
+  res.flushHeaders?.();
+  room.subscribers.add(res);
+  room.lastActivity = Date.now();
+
+  const rawLastEventId = req.headers['last-event-id'];
+  const lastEventId = rawLastEventId && /^\d+$/.test(rawLastEventId) ? Number(rawLastEventId) : null;
+  const replay = lastEventId === null ? room.events : room.events.filter(event => event.id > lastEventId);
+  replay.forEach(event => writeChatRelayEvent(res, event));
+
+  const heartbeat = setInterval(() => {
+    if (!res.destroyed && !res.writableEnded) res.write(': keep-alive\n\n');
+  }, 20000);
+  heartbeat.unref?.();
+  res.on('close', () => {
+    clearInterval(heartbeat);
+    room.subscribers.delete(res);
+    room.lastActivity = Date.now();
+  });
+}
+
+async function handleChatRelayPublish(req, res, url) {
+  assertLocalRequest(req);
+  const sessionId = getChatRelaySession(url);
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > CHAT_RELAY_MAX_PAYLOAD_BYTES) {
+      sendJson(res, 413, { error: 'Chat relay payload exceeds the 128 KiB limit.' });
+      return;
+    }
+    chunks.push(chunk);
+  }
+  let body;
+  try {
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch (_) {
+    sendJson(res, 400, { error: 'Chat relay body must be valid JSON.' });
+    return;
+  }
+  const message = body?.message;
+  if (!message || typeof message !== 'object' || Array.isArray(message)) {
+    sendJson(res, 400, { error: 'Chat relay body must contain a message object.' });
+    return;
+  }
+  if (Buffer.byteLength(JSON.stringify(message), 'utf8') > CHAT_RELAY_MAX_PAYLOAD_BYTES) {
+    sendJson(res, 413, { error: 'Chat relay message exceeds the 128 KiB limit.' });
+    return;
+  }
+
+  const room = getChatRelayRoom(sessionId);
+  const event = { id: room.nextEventId++, message };
+  room.events.push(event);
+  if (room.events.length > CHAT_RELAY_HISTORY_LIMIT) {
+    room.events.splice(0, room.events.length - CHAT_RELAY_HISTORY_LIMIT);
+  }
+  room.lastActivity = Date.now();
+  for (const subscriber of room.subscribers) writeChatRelayEvent(subscriber, event);
+  sendJson(res, 202, { published: true, id: event.id });
 }
 
 async function handleApi(req, res, url) {
@@ -565,6 +676,14 @@ const server = http.createServer(async (req, res) => {
   catch (_) { res.writeHead(400); res.end('Bad request'); return; }
 
   try {
+    if (url.pathname === '/api/chat-relay/events' && req.method === 'GET') {
+      handleChatRelayEvents(req, res, url);
+      return;
+    }
+    if (url.pathname === '/api/chat-relay/publish' && req.method === 'POST') {
+      await handleChatRelayPublish(req, res, url);
+      return;
+    }
     if (url.pathname === '/api/twitch/callback' && req.method === 'GET') {
       await handleTwitchCallback(req, res, url);
       return;

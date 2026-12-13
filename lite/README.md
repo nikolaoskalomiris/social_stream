@@ -15,7 +15,7 @@ The Lite engine connects to chat sources and relays events to `dock.html` throug
 - Kick chat via public metadata lookup plus direct WebSocket subscription.
 - A proxy-based TikTok integration exists, but its card is currently hidden by the Lite stylesheet.
 - Activity log for connection and transport events.
-- Dedicated SoR CHAT pop-out with compact Twitch and YouTube message rendering.
+- Dedicated SoR CHAT dock with compact Twitch and YouTube message rendering, fed by a session-scoped loopback relay from SoR Capture.
 - Explicit OBS dock mode (`?view=dock`) with source and session settings available.
 - Configurable YouTube broadcast discovery (2/3/5/10/30/60 seconds, or Never) that automatically reconnects when the live-chat ID becomes available.
 - SoR default chat theme: neutral charcoal background, Inter typography, and readable message colors.
@@ -156,6 +156,7 @@ Run the complete SoR Lite regression set from the repository root. The browser f
 export NODE_PATH="$HOME/.local/share/sor-playwright/node_modules"
 
 node scripts/sor-local-server-regressions.cjs
+node scripts/lite-local-chat-relay-regressions.cjs
 node scripts/twitch-chat-metadata.test.cjs
 node tests/twitch-chatClient-subgift.test.js
 node scripts/lite-ui-regressions.cjs
@@ -165,7 +166,7 @@ node tests/lite-chat-previews.test.cjs
 node --test scripts/youtube-streaming-lifecycle.test.cjs tests/review-critical-regressions.test.cjs
 ```
 
-These fixtures cover local OAuth hosting and refresh, Twitch metadata/reconnect behavior, the Capture/CHAT dock relay, OBS view modes, emote rendering, chat previews, YouTube Streaming API retry/token handling and shared lifecycle regressions. Browser fixtures block external network requests; none of these tests certifies live Google/Twitch authorization, provider availability, or rendering inside the installed OBS CEF runtime.
+These fixtures cover local OAuth hosting and refresh, the loopback Capture-to-CHAT event relay, Twitch metadata/reconnect behavior, the Capture/CHAT dock UI, OBS view modes, emote rendering, chat previews, YouTube Streaming API retry/token handling and shared lifecycle regressions. Browser fixtures block external network requests; none of these tests certifies live Google/Twitch authorization, provider availability, or rendering inside the installed OBS CEF runtime.
 
 ## Facebook (pending approval)
 

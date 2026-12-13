@@ -1701,3 +1701,31 @@ body.activity-popout .activity-item[data-event-type="fanfunding"] {
   border-left: 2px solid rgba(62, 166, 255, 0.85);
   background: rgba(62, 166, 255, 0.08);
 }
+
+/* Local SoR Capture-to-CHAT relay status; scoped to the private chat dock. */
+body.activity-popout .chat-relay-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: #ADADB8;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.025em;
+  white-space: nowrap;
+}
+body.activity-popout .chat-relay-status::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #d6a64a;
+  content: "";
+}
+body.activity-popout .chat-relay-status[data-state="connected"] { color: #8FD5A8; }
+body.activity-popout .chat-relay-status[data-state="connected"]::before { background: #45B36B; }
+body.activity-popout .chat-relay-status[data-state="reconnecting"],
+body.activity-popout .chat-relay-status[data-state="disconnected"],
+body.activity-popout .chat-relay-status[data-state="unavailable"] { color: #E5B567; }
+body.activity-popout .chat-relay-status[data-state="reconnecting"]::before,
+body.activity-popout .chat-relay-status[data-state="disconnected"]::before,
+body.activity-popout .chat-relay-status[data-state="unavailable"]::before { background: #D6A64A; }

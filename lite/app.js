@@ -1,4 +1,5 @@
 import { DockMessenger } from './utils/dockMessenger.js';
+import { LocalChatRelay } from './utils/localChatRelay.js';
 import { storage } from './utils/storage.js';
 import { randomSessionId, formatTime, safeHtml } from './utils/helpers.js';
 import { EmoteManager } from './utils/emoteManager.js';
@@ -189,6 +190,17 @@ const messenger = isStandaloneOverlay ? {
   debug: debugEnabled,
   onDebug: debugEnabled ? addActivity : null,
   onMessage: ({ message }) => handleRelayMessage(message)
+});
+const localChatRelay = new LocalChatRelay({
+  onMessage: message => handleRelayMessage(message),
+  onStatus: ({ state, label }) => {
+    const status = document.getElementById('chat-relay-status');
+    if (!status) return;
+    status.hidden = false;
+    status.dataset.state = state || 'connecting';
+    status.textContent = label || 'Connecting to local relay';
+    status.title = label || 'Connecting to local relay';
+  }
 });
 const emotes = new EmoteManager();
 let plugins = [];
@@ -736,6 +748,7 @@ function startSession(sessionId) {
 
   storage.set(sessionKey, value);
   messenger.setSessionId(value);
+  localChatRelay.setSessionId(value, { mode: isActivityPopoutView ? 'receive' : (isStandaloneOverlay ? 'off' : 'publish') });
   elements.sessionInput.value = value;
 
   if (elements.sessionTest) {
@@ -828,6 +841,10 @@ function addActivity(entry) {
   }
 
   renderActivity();
+
+  if (normalized.kind === 'event' && !isActivityPopoutView && !isStandaloneOverlay) {
+    localChatRelay.publish(normalized.payload);
+  }
 
   if (normalized.kind === 'event') {
     maybeSpeak(normalized);
@@ -1707,6 +1724,13 @@ function applyActivityPopoutLayout() {
     heading.textContent = 'SoR CHAT';
   }
 
+  const relayStatus = document.getElementById('chat-relay-status');
+  if (relayStatus) {
+    relayStatus.hidden = false;
+    relayStatus.dataset.state = 'connecting';
+    relayStatus.textContent = 'Connecting to local relay';
+  }
+
   document.title = 'SoR CHAT — State Of Reason';
 }
 
@@ -2328,6 +2352,8 @@ async function init() {
   }
 }
 
+
+window.addEventListener('beforeunload', () => localChatRelay.close());
 
 init().catch((error) => {
   console.error('SoR STREAM CONTROL initialization failed', error);

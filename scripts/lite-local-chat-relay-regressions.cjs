@@ -1,0 +1,122 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const net = require('node:net');
+const { spawn } = require('node:child_process');
+const { chromium } = require('playwright');
+
+const MOCK_RELAY_HTML = `<!doctype html><html><head><meta charset="utf-8"></head>
+<body data-sor-mock-relay="ready"><script>
+window.addEventListener('message', event => {
+  if (event.source !== window.parent) return;
+});
+</script></body></html>`;
+
+async function reservePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  const port = server.address().port;
+  await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  return port;
+}
+
+async function waitForServer(origin, child, output) {
+  const deadline = Date.now() + 8000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error(`SoR server exited: ${output()}`);
+    try {
+      const response = await fetch(`${origin}/lite/index.html`);
+      if (response.status === 200) return;
+    } catch (_) {}
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error(`SoR server did not become ready: ${output()}`);
+}
+
+(async () => {
+  const repoRoot = path.resolve(__dirname, '..');
+  const port = await reservePort();
+  const origin = `http://127.0.0.1:${port}`;
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'sor-chat-relay-browser-'));
+  const child = spawn(process.execPath, [path.join(__dirname, 'sor-local-server.cjs')], {
+    cwd: repoRoot,
+    env: {
+      ...process.env,
+      HOME: home,
+      USERPROFILE: home,
+      SOR_HOST: '127.0.0.1',
+      SOR_PORT: String(port),
+      SOR_GOOGLE_CLIENT_ID: '',
+      SOR_GOOGLE_CLIENT_SECRET: ''
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  let serverOutput = '';
+  child.stdout.on('data', chunk => { serverOutput += chunk.toString(); });
+  child.stderr.on('data', chunk => { serverOutput += chunk.toString(); });
+
+  let browser;
+  try {
+    await waitForServer(origin, child, () => serverOutput);
+    browser = await chromium.launch({ headless: true });
+    const context = await browser.newContext({ viewport: { width: 500, height: 800 } });
+    await context.route('**/*', route => {
+      const requestUrl = route.request().url();
+      if (requestUrl.startsWith(`${origin}/`)) return route.continue();
+      if (requestUrl.startsWith('https://vdo.socialstream.ninja/')) {
+        return route.fulfill({ status: 200, contentType: 'text/html', body: MOCK_RELAY_HTML });
+      }
+      return route.abort();
+    });
+
+    const session = 'sor-live-relay-browser-regression';
+    const isolatedSession = 'sor-live-relay-browser-isolated';
+    const capture = await context.newPage();
+    const chat = await context.newPage();
+    const isolatedChat = await context.newPage();
+    const pageErrors = [];
+    for (const page of [capture, chat, isolatedChat]) page.on('pageerror', error => pageErrors.push(error.message));
+
+    await Promise.all([
+      capture.goto(`${origin}/lite/index.html?view=dock&session=${session}`),
+      chat.goto(`${origin}/lite/index.html?view=activity&session=${session}`),
+      isolatedChat.goto(`${origin}/lite/index.html?view=activity&session=${isolatedSession}`)
+    ]);
+
+    await chat.waitForFunction(() => document.getElementById('chat-relay-status')?.dataset.state === 'connected');
+    await isolatedChat.waitForFunction(() => document.getElementById('chat-relay-status')?.dataset.state === 'connected');
+    await capture.locator('#session-test').waitFor({ state: 'visible' });
+    await capture.locator('#session-test').click();
+
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
+    assert.equal(await chat.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await chat.locator('#activity-log .activity-item').count(), 1);
+    assert.match(await chat.locator('#activity-log .activity-item').textContent(), /test/i);
+    assert.equal(await chat.locator('#chat-relay-status').getAttribute('data-state'), 'connected');
+    await isolatedChat.waitForTimeout(100);
+    assert.equal(await isolatedChat.locator('#activity-log .activity-item').count(), 0,
+      'The Capture page must not publish messages into unrelated chat sessions');
+    assert.deepEqual(pageErrors, [], 'Capture and SoR CHAT must not raise browser runtime errors');
+
+    console.log('SoR local chat relay: live Capture-to-CHAT test delivery, session isolation and late CHAT subscription pass');
+    await context.close();
+  } finally {
+    if (browser) await browser.close();
+    child.kill('SIGTERM');
+    await new Promise(resolve => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', resolve);
+      setTimeout(resolve, 1500);
+    });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

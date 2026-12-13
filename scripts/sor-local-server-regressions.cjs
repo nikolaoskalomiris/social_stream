@@ -40,6 +40,60 @@ function requestWithHost(port, host, origin, requestPath = '/api/youtube/session
   });
 }
 
+
+function openChatRelayStream(port, sessionId, lastEventId = null) {
+  const headers = { Host: `127.0.0.1:${port}`, Origin: `http://127.0.0.1:${port}` };
+  if (lastEventId !== null) headers['Last-Event-ID'] = String(lastEventId);
+  const request = http.request({
+    hostname: '127.0.0.1', port,
+    path: `/api/chat-relay/events?session=${encodeURIComponent(sessionId)}`,
+    method: 'GET', headers
+  });
+  let buffer = '';
+  const messages = [];
+  const waiters = [];
+  const ready = new Promise((resolve, reject) => {
+    request.once('response', response => {
+      response.setEncoding('utf8');
+      response.on('data', chunk => {
+        buffer += chunk;
+        let boundary;
+        while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+          const block = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const dataLine = block.split('\n').find(line => line.startsWith('data:'));
+          if (!dataLine) continue;
+          let message;
+          try { message = JSON.parse(dataLine.slice(5).trim()); } catch (_) { continue; }
+          const waiter = waiters.shift();
+          if (waiter) waiter(message);
+          else messages.push(message);
+        }
+      });
+      response.once('error', reject);
+      resolve(response);
+    });
+    request.once('error', reject);
+  });
+  request.end();
+  return {
+    ready, messages,
+    nextMessage(timeout = 2000) {
+      if (messages.length) return Promise.resolve(messages.shift());
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(onMessage);
+          if (index >= 0) waiters.splice(index, 1);
+          reject(new Error('Timed out waiting for a local chat relay event.'));
+        }, timeout);
+        function onMessage(message) { clearTimeout(timer); resolve(message); }
+        waiters.push(onMessage);
+      });
+    },
+    close() { request.destroy(); }
+  };
+}
+
 async function waitForServer(url, child, getOutput) {
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
@@ -173,6 +227,56 @@ globalThis.fetch = async (input, init = {}) => {
     assert.match(twitchPluginSource, /fetch\('\/api\/twitch\/session'/);
     assert.match(twitchPluginSource, /authSource: LOCAL_TOKEN_SOURCE/);
     assert.doesNotMatch(twitchPluginSource, /response_type:\s*'token'/);
+
+
+    const relaySession = 'sor-local-relay-regression-session';
+    const isolatedRelaySession = 'sor-local-relay-isolated-session';
+    const captureStream = openChatRelayStream(port, relaySession);
+    const isolatedStream = openChatRelayStream(port, isolatedRelaySession);
+    const captureStreamResponse = await captureStream.ready;
+    const isolatedStreamResponse = await isolatedStream.ready;
+    assert.equal(captureStreamResponse.statusCode, 200);
+    assert.match(captureStreamResponse.headers['content-type'], /^text\/event-stream/);
+    assert.equal(isolatedStreamResponse.statusCode, 200);
+
+    const relayMessage = {
+      id: 'relay-regression-message-1',
+      type: 'twitch',
+      platform: 'twitch',
+      chatname: 'Local Relay Fixture',
+      chatmessage: 'Capture to CHAT delivery works',
+      timestamp: Date.now()
+    };
+    const publishResponse = await fetch(
+      `${origin}/api/chat-relay/publish?session=${encodeURIComponent(relaySession)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: relayMessage })
+      }
+    );
+    assert.equal(publishResponse.status, 202);
+    assert.deepEqual(await captureStream.nextMessage(), relayMessage);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(isolatedStream.messages.length, 0,
+      'A different session must not receive the Capture chat payload');
+
+    const replayStream = openChatRelayStream(port, relaySession);
+    const replayResponse = await replayStream.ready;
+    assert.equal(replayResponse.statusCode, 200);
+    assert.deepEqual(await replayStream.nextMessage(), relayMessage,
+      'A CHAT dock that subscribes after Capture publishes must receive recent session history');
+
+    const invalidRelaySession = await fetch(`${origin}/api/chat-relay/publish`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: relayMessage })
+    });
+    assert.equal(invalidRelaySession.status, 400, 'The local relay must require an explicit session ID');
+
+    captureStream.close();
+    isolatedStream.close();
+    replayStream.close();
 
     const sessionResponse = await fetch(`${origin}/api/youtube/session`);
     assert.equal(sessionResponse.status, 503);
