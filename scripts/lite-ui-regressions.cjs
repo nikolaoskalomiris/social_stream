@@ -628,10 +628,20 @@ const MOCK_RELAY_HTML = `<!doctype html>
       timestamp: Date.now(),
       raw: { tags: { badges: { moderator: '1' } } }
     };
-    await captureRelayFrame.evaluate(async payload => {
-      const params = new URLSearchParams(location.search);
-      await window.__sorMockRelayPublish({ room: params.get('push'), payload });
-    }, twitchActionFixture);
+    const sendRelayFixture = async payload => {
+      await relayCapture.evaluate(message => {
+        const relay = document.getElementById('dock-relay');
+        if (!relay?.contentWindow) {
+          throw new Error('Capture relay iframe is not available for a fixture message.');
+        }
+        // Match DockMessenger.post(): keep the production sendData envelope.
+        relay.contentWindow.postMessage({
+          sendData: { overlayNinja: message },
+          type: 'pcs'
+        }, '*');
+      }, payload);
+    };
+    await sendRelayFixture(twitchActionFixture);
     const twitchAction = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="action"]');
     await twitchAction.waitFor({ state: 'attached' });
     assert.equal(await twitchAction.locator('.activity-item__name').textContent(), 'Twitch Action Viewer');
@@ -653,10 +663,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
       isMember: true,
       timestamp: Date.now() + 1
     };
-    await captureRelayFrame.evaluate(async payload => {
-      const params = new URLSearchParams(location.search);
-      await window.__sorMockRelayPublish({ room: params.get('push'), payload });
-    }, youtubeFixture);
+    await sendRelayFixture(youtubeFixture);
     const youtubeSuperchat = relayChat.locator('.activity-item[data-platform="youtube"][data-event-type="superchat"]');
     await youtubeSuperchat.waitFor({ state: 'attached' });
     assert.equal(await youtubeSuperchat.locator('.activity-item__name').textContent(), 'Verified YouTube Member');
