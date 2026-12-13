@@ -90,8 +90,13 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Regression expectations must match the bundled tmi.js chat/action event pairs');
   assert.ok(twitchPluginSource.includes('meta?.joined !== true') && twitchPluginSource.includes("this.log('Joined Twitch chat.'"),
     'Twitch must not show Connected until the channel join is confirmed');
-  assert.ok(twitchPluginSource.includes('tokenProvider: async () => {') && twitchPluginSource.includes('await this.ensureLocalAccessToken();'),
-    'Automatic Twitch IRC reconnects must obtain the current local OAuth token');
+  assert.ok(
+    twitchPluginSource.includes('tokenProvider: async () => {') &&
+    twitchPluginSource.includes('const isCurrent = () => connectionAttempt === this.connectionAttempt;') &&
+    twitchPluginSource.includes('const tokenReady = await this.ensureLocalAccessToken({ isCurrent });') &&
+    twitchPluginSource.includes('if (!tokenReady || !isCurrent()) return null;'),
+    'Automatic Twitch IRC reconnects must obtain current local OAuth credentials without reviving a cancelled connection'
+  );
   assert.ok(appSource.includes("badge.type === 'role'") && appSource.includes('headline.appendChild(badgeContainer)'),
     'Platform role badges must render before usernames');
   assert.ok(styleSource.includes('body.activity-popout .activity-item__message img') && styleSource.includes('font-size: 14px;'),
