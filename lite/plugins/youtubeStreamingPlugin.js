@@ -123,8 +123,11 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
           return;
         }
         const reason = error.detail?.error?.errors?.[0]?.reason;
-        if (error.code === 'TOKEN_EXPIRED' || !error.status || error.status === 408 ||
-            error.status === 429 || error.status >= 500 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
+        const terminalAuthFailure = error.code === 'TOKEN_REFRESH_FAILED' ||
+          error.code === 'TOKEN_PROVIDER_ERROR' || error.code === 'LOCAL_AUTH_ERROR';
+        if (!terminalAuthFailure && (
+            error.code === 'TOKEN_EXPIRED' || !error.status || error.status === 408 ||
+            error.status === 429 || error.status >= 500 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')) {
           this.debugLog('YouTube streaming interrupted; retrying through the local token provider.', {
             status: error.status,
             code: error.code

@@ -690,10 +690,13 @@ export class YoutubePlugin extends BasePlugin {
 
     let response;
     try {
-      response = await fetch('/api/youtube/session', {
-        headers: { Accept: 'application/json' },
-        cache: 'no-store'
-      });
+      response = await fetch(
+        options.forceRefresh ? '/api/youtube/session?force_refresh=1' : '/api/youtube/session',
+        {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store'
+        }
+      );
     } catch (error) {
       if (!isCurrent()) return false;
       throw new Error('The SoR local server is unavailable. Start it with: node scripts/sor-local-server.cjs');
@@ -703,7 +706,9 @@ export class YoutubePlugin extends BasePlugin {
     const data = await response.json().catch(() => ({}));
     if (!isCurrent()) return false;
     if (!response.ok || !data.authenticated || !data.access_token) {
-      throw new Error(data.error || 'YouTube authorization expired. Sign in again through SoR CAPTURE.');
+      const error = new Error(data.error || 'YouTube authorization expired. Sign in again through SoR CAPTURE.');
+      error.code = 'LOCAL_AUTH_ERROR';
+      throw error;
     }
 
     this.applyLocalTokenResponse(data);

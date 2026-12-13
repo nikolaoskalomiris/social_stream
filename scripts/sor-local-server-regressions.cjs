@@ -68,9 +68,28 @@ const fs = require('node:fs');
 const path = require('node:path');
 const originalFetch = globalThis.fetch.bind(globalThis);
 const callsPath = path.join(process.env.HOME, 'mock-twitch-calls.json');
+const googleCallsPath = path.join(process.env.HOME, 'mock-google-calls.json');
 
 globalThis.fetch = async (input, init = {}) => {
   const requestUrl = typeof input === 'string' ? input : input.url;
+  if (requestUrl === 'https://oauth2.googleapis.com/token') {
+    const params = new URLSearchParams(init.body || '');
+    const calls = fs.existsSync(googleCallsPath) ? JSON.parse(fs.readFileSync(googleCallsPath, 'utf8')) : [];
+    calls.push({
+      grant_type: params.get('grant_type'),
+      client_id: params.get('client_id'),
+      has_client_secret: Boolean(params.get('client_secret')),
+      has_refresh_token: Boolean(params.get('refresh_token'))
+    });
+    fs.writeFileSync(googleCallsPath, JSON.stringify(calls, null, 2));
+    return new Response(JSON.stringify({
+      access_token: 'fixture-youtube-refreshed-access-token',
+      refresh_token: 'fixture-youtube-rotated-refresh-token',
+      expires_in: 3600,
+      scope: 'https://www.googleapis.com/auth/youtube.readonly',
+      token_type: 'Bearer'
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }
   if (requestUrl !== 'https://id.twitch.tv/oauth2/token') {
     return originalFetch(input, init);
   }
@@ -211,6 +230,33 @@ globalThis.fetch = async (input, init = {}) => {
     const configuredSession = await configuredSessionResponse.json();
     assert.equal(configuredSession.configured, true);
     assert.equal(configuredSession.authenticated, false);
+
+    const youtubeTokenPath = path.join(configDirectory, 'youtube-token.json');
+    fs.writeFileSync(youtubeTokenPath, JSON.stringify({
+      access_token: 'fixture-youtube-current-access-token',
+      refresh_token: 'fixture-youtube-refresh-token',
+      token_type: 'Bearer',
+      scope: 'https://www.googleapis.com/auth/youtube.readonly',
+      expires_at: Date.now() + 3600_000
+    }), { mode: 0o600 });
+    const cachedYoutubeResponse = await fetch(`${origin}/api/youtube/session`);
+    assert.equal(cachedYoutubeResponse.status, 200);
+    assert.equal((await cachedYoutubeResponse.json()).access_token, 'fixture-youtube-current-access-token');
+    assert.equal(fs.existsSync(googleCallsPath), false, 'A valid ordinary session lookup must not force a refresh');
+
+    const forcedYoutubeResponse = await fetch(`${origin}/api/youtube/session?force_refresh=1`);
+    assert.equal(forcedYoutubeResponse.status, 200);
+    const forcedYoutube = await forcedYoutubeResponse.json();
+    assert.equal(forcedYoutube.authenticated, true);
+    assert.equal(forcedYoutube.access_token, 'fixture-youtube-refreshed-access-token');
+    const rotatedYoutubeToken = JSON.parse(fs.readFileSync(youtubeTokenPath, 'utf8'));
+    assert.equal(rotatedYoutubeToken.refresh_token, 'fixture-youtube-rotated-refresh-token');
+    const googleCalls = JSON.parse(fs.readFileSync(googleCallsPath, 'utf8'));
+    assert.equal(googleCalls.length, 1);
+    assert.equal(googleCalls[0].grant_type, 'refresh_token');
+    assert.equal(googleCalls[0].client_id, 'sor-fixture.apps.googleusercontent.com');
+    assert.equal(googleCalls[0].has_client_secret, true);
+    assert.equal(googleCalls[0].has_refresh_token, true);
 
     const twitchClientId = 'sor-twitch-fixture-client-id';
     const twitchClientSecret = 'sor-twitch-fixture-client-secret';

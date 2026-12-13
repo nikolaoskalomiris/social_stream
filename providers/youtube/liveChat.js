@@ -130,6 +130,7 @@ export function createYouTubeLiveChat(options = {}) {
     streamAbortController: null,
     streamReader: null,
     manualStop: false,
+    tokenRefreshAttempted: false,
     generation: 0,
     lastStartOptions: {},
     fetchImpl: null
@@ -165,8 +166,11 @@ export function createYouTubeLiveChat(options = {}) {
       startOptions: sanitizeStartOptions(startOptions)
     });
     state.manualStop = false;
+    const forceRefreshToken = Boolean(startOptions.forceRefreshToken);
+    if (!forceRefreshToken) state.tokenRefreshAttempted = false;
     const generation = ++state.generation;
-    state.lastStartOptions = { ...startOptions };
+    const { forceRefreshToken: _forceRefreshToken, ...persistentStartOptions } = startOptions;
+    state.lastStartOptions = persistentStartOptions;
     updateStatus(STATUS.STARTING, { mode: state.mode });
     try {
       await ensureChatId(startOptions, generation);
@@ -272,11 +276,20 @@ export function createYouTubeLiveChat(options = {}) {
     }
 
     if (typeof opts.tokenProvider === 'function') {
-      const token = normalizeToken(await opts.tokenProvider({
-        forceRefresh: forceRefreshToken,
-        isCurrent: () => generation === state.generation
-      }));
+      let providedToken;
+      try {
+        providedToken = await opts.tokenProvider({
+          forceRefresh: forceRefreshToken,
+          isCurrent: () => generation === state.generation
+        });
+      } catch (error) {
+        if (generation !== state.generation) return;
+        const providerError = error instanceof Error ? error : new Error(String(error || 'Local token provider failed.'));
+        if (!providerError.code) providerError.code = 'TOKEN_PROVIDER_ERROR';
+        throw providerError;
+      }
       if (generation !== state.generation) return;
+      const token = normalizeToken(providedToken);
       state.token = token;
       logDebug('Fetched token via provider', {
         tokenPresent: Boolean(state.token?.accessToken)
@@ -406,6 +419,8 @@ export function createYouTubeLiveChat(options = {}) {
       throw error;
     }
 
+    state.tokenRefreshAttempted = false;
+
     if (!res.body || typeof res.body.getReader !== 'function') {
       logDebug('Streaming response missing readable body');
       throw new Error('Environment does not support streaming responses for YouTube live chat.');
@@ -525,9 +540,22 @@ export function createYouTubeLiveChat(options = {}) {
 
   function handleStreamError(error) {
     const tokenExpired = error && error.code === 'TOKEN_EXPIRED';
+    if (tokenExpired && state.tokenRefreshAttempted) {
+      const refreshError = new Error(
+        'YouTube rejected the access token after a forced refresh. Sign in again through SoR CAPTURE.'
+      );
+      refreshError.code = 'TOKEN_REFRESH_FAILED';
+      state.lastError = refreshError;
+      state.manualStop = true;
+      updateStatus(STATUS.ERROR, { error: refreshError });
+      emitter.emit(EVENTS.ERROR, refreshError);
+      logDebug('Stopping YouTube streaming after the refreshed token was rejected.');
+      return;
+    }
     if (tokenExpired) {
-      // The next attempt must obtain a fresh token from the configured provider.
+      // Make exactly one immediate attempt to obtain a fresh local OAuth token.
       state.token = null;
+      state.tokenRefreshAttempted = true;
     }
     state.lastError = error;
     emitter.emit(EVENTS.ERROR, error);
@@ -750,6 +778,7 @@ export function createYouTubeLiveChat(options = {}) {
       // can reuse a still-valid local token or refresh one nearing expiry.
       updateStatus(STATUS.IDLE, { mode: state.mode, attempt, retry: true });
       start({ ...(state.lastStartOptions || {}), forceRefreshToken: true }).catch((err) => {
+        if (state.manualStop) return;
         logDebug('Retry failed', err);
         handleStreamError(err);
       });

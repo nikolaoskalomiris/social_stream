@@ -162,3 +162,33 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   assert.equal(plugin.nextPageToken, null,
     'The previous stream attempt must not update state after its message work becomes stale');
 });
+
+test('YouTube Streaming API stops after one rejected forced-refresh token', async () => {
+  const source = read('providers/youtube/liveChat.js');
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const { createYouTubeLiveChat } = await import(moduleUrl);
+  let tokenProviderCalls = 0;
+  let fetchCalls = 0;
+  const errors = [];
+  const client = createYouTubeLiveChat({
+    mode: 'stream',
+    retry: { minDelayMs: 5, maxDelayMs: 5, factor: 1 },
+    streaming: { endpoint: 'https://example.invalid/live-chat', reconnectDelayMs: 5 },
+    tokenProvider: async () => ({ accessToken: `token-${++tokenProviderCalls}` }),
+    fetchImplementation: async () => {
+      fetchCalls++;
+      return { ok: false, status: 401, statusText: 'Unauthorized' };
+    },
+    abortControllerFactory: () => new AbortController()
+  });
+  client.on('error', error => errors.push(error));
+  await client.start({ chatId: 'fixture-chat' });
+  await waitFor(() => fetchCalls === 2);
+  await new Promise(resolve => setTimeout(resolve, 40));
+
+  assert.equal(tokenProviderCalls, 2, 'The stream must request one refreshed token only');
+  assert.equal(fetchCalls, 2, 'A second 401 must stop instead of starting an infinite retry loop');
+  assert.equal(errors.at(-1)?.code, 'TOKEN_REFRESH_FAILED');
+  assert.match(errors.at(-1)?.message || '', /Sign in again through SoR CAPTURE/);
+  client.stop();
+});

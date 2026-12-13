@@ -196,11 +196,14 @@ async function exchangeForm(body) {
   return result;
 }
 
-async function getFreshToken() {
+async function getFreshToken({ forceRefresh = false } = {}) {
   let saved = readTokenFile();
   if (!saved) return null;
-  if (saved.access_token && Number(saved.expires_at) > Date.now() + 60_000) return saved;
+  if (!forceRefresh && saved.access_token && Number(saved.expires_at) > Date.now() + 60_000) return saved;
   if (!saved.refresh_token) {
+    if (forceRefresh) {
+      throw new Error('The saved YouTube authorization has no refresh token. Sign in again through SoR CAPTURE.');
+    }
     return saved.access_token && Number(saved.expires_at) > Date.now() ? saved : null;
   }
 
@@ -211,9 +214,13 @@ async function getFreshToken() {
     refresh_token: saved.refresh_token,
     grant_type: 'refresh_token'
   });
+  if (!refreshed.access_token) {
+    throw new Error('Google refresh response did not contain an access token.');
+  }
   saved = {
     ...saved,
     access_token: refreshed.access_token,
+    refresh_token: refreshed.refresh_token || saved.refresh_token,
     token_type: refreshed.token_type || saved.token_type || 'Bearer',
     scope: refreshed.scope || saved.scope || SCOPES.join(' '),
     expires_at: Date.now() + Math.max((Number(refreshed.expires_in) || 3600) - 60, 0) * 1000,
@@ -355,7 +362,9 @@ async function handleApi(req, res, url) {
     try { client = loadClientConfig(); }
     catch (error) { sendJson(res, 503, { configured: false, authenticated: false, error: error.message }); return; }
     try {
-      const token = await getFreshToken();
+      const token = await getFreshToken({
+        forceRefresh: url.searchParams.get('force_refresh') === '1'
+      });
       if (!token || !token.access_token) {
         sendJson(res, 200, { configured: true, authenticated: false, clientIdHint: `${client.clientId.slice(0, 8)}…` });
         return;
