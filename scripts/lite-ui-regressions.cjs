@@ -336,6 +336,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
         },
         onActivity: () => {}
       });
+      // Simulate the state after the Twitch channel join has been confirmed.
+      plugin.setState('connected');
       plugin.channelUserId = '123456';
       plugin.badgeCatalog = null;
       plugin.badgeCatalogChannelId = null;
