@@ -223,12 +223,16 @@ async function getFreshToken() {
   return saved;
 }
 
-function assertLocalRequest(req) {
+function assertLocalHost(req) {
   if (!LOCAL_HOSTS.has(req.headers.host)) {
     const error = new Error(`Use ${ORIGIN} or http://localhost:${PORT} to open SoR STREAM CONTROL.`);
     error.status = 403;
     throw error;
   }
+}
+
+function assertLocalRequest(req) {
+  assertLocalHost(req);
   const origin = req.headers.origin;
   if (origin && !LOCAL_ORIGINS.has(origin)) {
     const error = new Error('Request origin is not allowed by the local SoR server.');
@@ -407,7 +411,9 @@ function redirectTwitchToDock(res, pending, result, message = '') {
 }
 
 async function handleTwitchCallback(req, res, url) {
-  assertLocalRequest(req);
+  // OAuth returns here as a cross-site top-level navigation. Validate the
+  // loopback Host and one-time state, but do not require a same-origin header.
+  assertLocalHost(req);
   const state = url.searchParams.get('state') || '';
   const pending = pendingAuthorizations.get(state);
   pendingAuthorizations.delete(state);
