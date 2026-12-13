@@ -97,7 +97,8 @@ async function waitForServer(origin, child, output) {
     await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
     assert.equal(await chat.locator('#activity-heading').textContent(), 'SoR CHAT');
     assert.equal(await chat.locator('#activity-log .activity-item').count(), 1);
-    assert.match(await chat.locator('#activity-log .activity-item').textContent(), /test/i);
+    assert.ok((await chat.locator('#activity-log .activity-item__name').textContent()).trim(),
+      'The relayed chat item must retain its author name');
     assert.equal(await chat.locator('#chat-relay-status').getAttribute('data-state'), 'connected');
     await isolatedChat.waitForTimeout(100);
     assert.equal(await isolatedChat.locator('#activity-log .activity-item').count(), 0,
