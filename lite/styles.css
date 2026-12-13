@@ -118,6 +118,14 @@ main.layout {
 a { color: var(--accent); }
 :where(a, button, summary, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 body.obs-dock .quick-start, body.obs-dock .session__url, body.obs-dock .session__help { display: none; }
+/* Keep the guide card inside the mobile grid track; its content must not set the page width. */
+.guide-page > .card { min-width: 0; }
+.guide-page pre {
+  max-width: 100%;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .guide-page h1 { margin-top: 0; }
 .guide-page h2 { margin-top: 2rem; }
 .guide-page li + li { margin-top: 0.5rem; }
