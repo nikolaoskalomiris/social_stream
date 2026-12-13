@@ -4,6 +4,13 @@ const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
 (async () => {
+  const twitchPluginSource = fs.readFileSync('lite/plugins/twitchPlugin.js', 'utf8');
+  assert.doesNotMatch(
+    twitchPluginSource,
+    /force_verify\s*:/,
+    'Twitch sign-in must not force repeated consent when the existing grant is still valid'
+  );
+
   const server = await startStaticServer({ root: process.cwd(), port: 4249 });
   let browser;
   try {
