@@ -33,7 +33,7 @@ function requestWithHost(port, host, origin, requestPath = '/api/youtube/session
       let body = '';
       response.setEncoding('utf8');
       response.on('data', chunk => { body += chunk; });
-      response.on('end', () => resolve({ status: response.statusCode, body }));
+      response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body }));
     });
     request.once('error', reject);
     request.end();
