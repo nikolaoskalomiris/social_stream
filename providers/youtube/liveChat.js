@@ -272,7 +272,10 @@ export function createYouTubeLiveChat(options = {}) {
     }
 
     if (typeof opts.tokenProvider === 'function') {
-      const token = normalizeToken(await opts.tokenProvider());
+      const token = normalizeToken(await opts.tokenProvider({
+        forceRefresh: forceRefreshToken,
+        isCurrent: () => generation === state.generation
+      }));
       if (generation !== state.generation) return;
       state.token = token;
       logDebug('Fetched token via provider', {
@@ -521,17 +524,16 @@ export function createYouTubeLiveChat(options = {}) {
   }
 
   function handleStreamError(error) {
-    if (error && error.code === 'TOKEN_EXPIRED') {
-      // Retrying the same rejected credentials cannot recover. Let the caller
-      // reconnect explicitly with a new token, as the error message requests.
-      stop({ suppressStatus: true });
+    const tokenExpired = error && error.code === 'TOKEN_EXPIRED';
+    if (tokenExpired) {
+      // The next attempt must obtain a fresh token from the configured provider.
       state.token = null;
     }
     state.lastError = error;
     emitter.emit(EVENTS.ERROR, error);
     updateStatus(STATUS.ERROR, { error });
     if (!state.manualStop) {
-      scheduleRetry();
+      scheduleRetry(tokenExpired ? { immediate: true, reset: true } : {});
     }
     logDebug('Streaming error occurred', {
       message: error?.message,

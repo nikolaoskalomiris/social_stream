@@ -73,13 +73,14 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     const client = createYouTubeLiveChat({
       mode: 'stream',
       logger: createLogger(this),
-      tokenProvider: async () => {
+      tokenProvider: async ({ forceRefresh = false, isCurrent: isCoreCurrent = null } = {}) => {
         const streamGeneration = this.streamDeliveryGeneration;
         const isCurrent = () =>
           streamGeneration === this.streamDeliveryGeneration &&
           this.state === 'connected' &&
-          this.streamClient === client;
-        const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
+          this.streamClient === client &&
+          (typeof isCoreCurrent !== 'function' || isCoreCurrent());
+        const tokenReady = await this.ensureLocalAccessToken({ isCurrent, forceRefresh });
         if (!tokenReady || !isCurrent()) return null;
         return this.token;
       },
@@ -122,9 +123,12 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
           return;
         }
         const reason = error.detail?.error?.errors?.[0]?.reason;
-        if (error.code !== 'TOKEN_EXPIRED' && (!error.status || error.status === 408 ||
-            error.status === 429 || error.status >= 500 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')) {
-          this.debugLog('YouTube streaming interrupted; retrying.', { status: error.status });
+        if (error.code === 'TOKEN_EXPIRED' || !error.status || error.status === 408 ||
+            error.status === 429 || error.status >= 500 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded') {
+          this.debugLog('YouTube streaming interrupted; retrying through the local token provider.', {
+            status: error.status,
+            code: error.code
+          });
           return;
         }
         this.stopListening();
