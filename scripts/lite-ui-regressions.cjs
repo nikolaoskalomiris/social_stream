@@ -730,8 +730,11 @@ const MOCK_RELAY_HTML = `<!doctype html>
       timestamp: Date.now() + 2
     };
     await sendRelayFixture(twitchBitsFixture);
-    const twitchBits = relayChat.locator('.activity-item[data-platform="twitch"][data-event-type="bits"]');
+    const twitchBits = relayChat
+      .locator('.activity-item[data-platform="twitch"][data-event-type="bits"]')
+      .filter({ hasText: 'Bits Viewer' });
     await twitchBits.waitFor({ state: 'attached' });
+    assert.equal(await twitchBits.count(), 1, 'The bits assertion must target only its own relay fixture');
     assert.equal(await twitchBits.locator('.activity-chip--bits').textContent(), '100 bits');
     assert.equal(await twitchBits.locator('.activity-chip--donation').count(), 0,
       'Twitch Bits should use the Bits chip, not the donation chip');
