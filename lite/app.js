@@ -2029,7 +2029,7 @@ async function processOAuthCallback(pluginMap) {
   if (localAuthUrl.searchParams.has('youtube_local_auth')) {
     localAuthUrl.searchParams.delete('youtube_local_auth');
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
-    updateSessionStatus('YouTube authorization completed. Checking your live broadcast...', 'success');
+    updateSessionStatus('YouTube authorization completed.', 'success');
     return;
   }
 
@@ -2040,7 +2040,7 @@ async function processOAuthCallback(pluginMap) {
     localAuthUrl.searchParams.delete('twitch_local_auth_message');
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     if (result === 'complete') {
-      updateSessionStatus('Twitch authorization completed. The Twitch source card shows the chat connection status.', 'success');
+      updateSessionStatus('Twitch authorization completed.', 'success');
     } else {
       updateSessionStatus(message ? `Twitch authorization failed: ${message}` : 'Twitch authorization failed. Start sign-in again from SoR CAPTURE.', 'warn');
     }
