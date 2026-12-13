@@ -156,15 +156,20 @@ test('YouTube Streaming API invalidates in-flight message work after a new strea
   let isCurrentDuringRender = null;
   let finishRender;
   plugin.transformAndPublish = (_message, options) => {
-    isCurrentDuringRender = options.isCurrent();
+    isCurrentDuringRender = options.isCurrent;
     return new Promise(resolve => { finishRender = resolve; });
   };
 
   const pendingMessage = handlers.get('chat')({ raw: { id: 'old-stream-message' } });
-  assert.equal(isCurrentDuringRender, true, 'The message starts in the active stream generation');
+  assert.equal(typeof isCurrentDuringRender, 'function',
+    'The renderer must receive a live generation predicate, not a one-time boolean');
+  assert.equal(isCurrentDuringRender(), true, 'The message starts in the active stream generation');
 
+  // The actual retry lifecycle moves through IDLE before the replacement stream
+  // reaches RUNNING. Both transitions must invalidate pending work.
+  handlers.get('status')({ status: 'idle', meta: { retry: true } });
   handlers.get('status')({ status: 'running', meta: { retry: true } });
-  assert.equal(isCurrentDuringRender, false,
+  assert.equal(isCurrentDuringRender(), false,
     'A new stream attempt must invalidate an asynchronous render from the previous attempt');
 
   finishRender();
