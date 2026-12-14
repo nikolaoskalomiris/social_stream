@@ -115,7 +115,7 @@ function parseYouTubeLiveChatEmotes(html) {
 
     for (const rawShortcut of emoji.shortcuts) {
       const shortcut = typeof rawShortcut === 'string' ? rawShortcut.trim() : '';
-      if (!/^:[^:\\s]+:$/u.test(shortcut)) continue;
+      if (!/^:[^:\s]+:$/u.test(shortcut)) continue;
       emotes[shortcut.toLowerCase()] = imageUrl;
     }
   }
