@@ -124,9 +124,21 @@ const path = require('node:path');
 const originalFetch = globalThis.fetch.bind(globalThis);
 const callsPath = path.join(process.env.HOME, 'mock-twitch-calls.json');
 const googleCallsPath = path.join(process.env.HOME, 'mock-google-calls.json');
+const youtubeEmoteCallsPath = path.join(process.env.HOME, 'mock-youtube-emote-calls.json');
 
 globalThis.fetch = async (input, init = {}) => {
   const requestUrl = typeof input === 'string' ? input : input.url;
+  if (requestUrl.startsWith('https://www.youtube.com/live_chat?')) {
+    const calls = fs.existsSync(youtubeEmoteCallsPath)
+      ? JSON.parse(fs.readFileSync(youtubeEmoteCallsPath, 'utf8'))
+      : [];
+    calls.push({ requestUrl, authorization: init.headers?.Authorization || init.headers?.authorization || null });
+    fs.writeFileSync(youtubeEmoteCallsPath, JSON.stringify(calls, null, 2));
+    return new Response('<script>window["ytInitialData"] = {"contents":{"liveChatRenderer":{"emojis":[{"shortcuts":[":server-fixture-emote:"],"image":{"thumbnails":[{"url":"https://yt3.ggpht.com/server-fixture=w48-h48-c-k-nd","width":48,"height":48}]}}]}}};</script>', {
+      status: 200,
+      headers: { 'Content-Type': 'text/html; charset=utf-8' }
+    });
+  }
   if (requestUrl === 'https://oauth2.googleapis.com/token') {
     const params = new URLSearchParams(init.body || '');
     const calls = fs.existsSync(googleCallsPath) ? JSON.parse(fs.readFileSync(googleCallsPath, 'utf8')) : [];
@@ -349,6 +361,10 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(sessionData.configured, false);
     assert.equal(sessionData.authenticated, false);
 
+    const invalidYoutubeEmotesResponse = await fetch(`${origin}/api/youtube/emotes?videoId=invalid`);
+    assert.equal(invalidYoutubeEmotesResponse.status, 400,
+      'The native YouTube emote endpoint must reject invalid video IDs');
+
     const startResponse = await fetch(`${origin}/api/youtube/start`);
     assert.equal(startResponse.status, 503);
     const startData = await startResponse.json();
@@ -416,6 +432,26 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(cachedYoutubeResponse.status, 200);
     assert.equal((await cachedYoutubeResponse.json()).access_token, 'fixture-youtube-current-access-token');
     assert.equal(fs.existsSync(googleCallsPath), false, 'A valid ordinary session lookup must not force a refresh');
+
+    const youtubeEmotesUrl = `${origin}/api/youtube/emotes?videoId=dQw4w9WgXcQ`;
+    const youtubeEmotesResponse = await fetch(youtubeEmotesUrl);
+    assert.equal(youtubeEmotesResponse.status, 200);
+    const youtubeEmotes = await youtubeEmotesResponse.json();
+    assert.equal(youtubeEmotes.videoId, 'dQw4w9WgXcQ');
+    assert.equal(youtubeEmotes.count, 1);
+    assert.equal(youtubeEmotes.emotes[':server-fixture-emote:'],
+      'https://yt3.ggpht.com/server-fixture=w48-h48-c-k-nd');
+
+    const cachedYoutubeEmotesResponse = await fetch(youtubeEmotesUrl);
+    assert.equal(cachedYoutubeEmotesResponse.status, 200);
+    assert.deepEqual(await cachedYoutubeEmotesResponse.json(), youtubeEmotes,
+      'Native YouTube emote metadata must be cached per video ID');
+    const youtubeEmoteCalls = JSON.parse(fs.readFileSync(youtubeEmoteCallsPath, 'utf8'));
+    assert.equal(youtubeEmoteCalls.length, 1,
+      'The local server must reuse its cached YouTube emote metadata instead of repeatedly fetching the page');
+    assert.equal(new URL(youtubeEmoteCalls[0].requestUrl).searchParams.get('v'), 'dQw4w9WgXcQ');
+    assert.equal(youtubeEmoteCalls[0].authorization, 'Bearer fixture-youtube-current-access-token',
+      'The local server may use the saved YouTube token only in its server-side metadata request');
 
     const forcedYoutubeResponse = await fetch(`${origin}/api/youtube/session?force_refresh=1`);
     assert.equal(forcedYoutubeResponse.status, 200);
