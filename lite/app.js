@@ -76,6 +76,13 @@ const elements = {
   activityMenuToggle: document.getElementById('activity-menu-toggle'),
   activityMenu: document.getElementById('activity-menu'),
   activityPopout: document.getElementById('activity-popout'),
+  chatComposer: document.getElementById('chat-composer'),
+  chatComposerInput: document.getElementById('chat-composer-input'),
+  chatComposerStatus: document.getElementById('chat-composer-status'),
+  chatEmojiToggle: document.getElementById('chat-emoji-toggle'),
+  chatEmojiPicker: document.getElementById('chat-emoji-picker'),
+  chatSendYoutube: document.getElementById('chat-send-youtube'),
+  chatSendTwitch: document.getElementById('chat-send-twitch'),
   dockFrame: document.getElementById('dock-relay'),
   mobileNavButtons: Array.from(document.querySelectorAll('[data-mobile-nav-target]'))
 };
@@ -193,19 +200,97 @@ const messenger = isStandaloneOverlay ? {
 const localChatRelay = new LocalChatRelay({
   onMessage: message => handleRelayMessage(message),
   onStatus: ({ state, label }) => {
+    if (!isActivityPopoutView) return;
     const status = document.getElementById('chat-relay-status');
     if (!status) return;
     status.hidden = false;
     status.dataset.state = state || 'connecting';
     status.textContent = label || 'Connecting to local relay';
     status.title = label || 'Connecting to local relay';
+    const sendButton = document.getElementById('chat-composer-send');
+    if (sendButton) sendButton.disabled = state !== 'connected';
   }
 });
 const emotes = new EmoteManager();
 let plugins = [];
 
 const pluginMap = new Map();
+const providerRuntimeLeaseKey = 'providerRuntimeLease.v1';
+const providerRuntimeLeaseTtlMs = 15000;
+const providerRuntimeLeaseHeartbeatMs = 4000;
+const providerRuntimeOwnerId = `sor-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+let providerRuntimeOwned = false;
+let providerRuntimeLeaseTimer = null;
+let providerRuntimeClaiming = false;
+const processedCreatorSendIds = new Set();
+const pendingCreatorSendIds = new Set();
+let creatorSendCounter = 0;
 const prefersReducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+function getProviderRuntimeLease() {
+  const lease = storage.get(providerRuntimeLeaseKey, null);
+  return lease && typeof lease === 'object' ? lease : null;
+}
+
+async function claimProviderRuntimeLease() {
+  if (isStandaloneOverlay || providerRuntimeClaiming) return false;
+  if (providerRuntimeOwned) return true;
+  const current = getProviderRuntimeLease();
+  if (current && current.expiresAt > Date.now() && current.ownerId !== providerRuntimeOwnerId) return false;
+  providerRuntimeClaiming = true;
+  try {
+    storage.set(providerRuntimeLeaseKey, {
+      ownerId: providerRuntimeOwnerId,
+      view: isActivityPopoutView ? 'activity' : 'capture',
+      expiresAt: Date.now() + providerRuntimeLeaseTtlMs
+    });
+    await new Promise(resolve => window.setTimeout(resolve, 125));
+    providerRuntimeOwned = getProviderRuntimeLease()?.ownerId === providerRuntimeOwnerId;
+    return providerRuntimeOwned;
+  } finally {
+    providerRuntimeClaiming = false;
+  }
+}
+
+function releaseProviderRuntimeLease() {
+  if (getProviderRuntimeLease()?.ownerId === providerRuntimeOwnerId) storage.remove(providerRuntimeLeaseKey);
+  providerRuntimeOwned = false;
+}
+
+function startProviderRuntimeLeaseMonitor() {
+  if (isStandaloneOverlay || providerRuntimeLeaseTimer) return;
+  providerRuntimeLeaseTimer = window.setInterval(async () => {
+    const current = getProviderRuntimeLease();
+    if (providerRuntimeOwned) {
+      if (current?.ownerId === providerRuntimeOwnerId) {
+        storage.set(providerRuntimeLeaseKey, { ...current, expiresAt: Date.now() + providerRuntimeLeaseTtlMs });
+        return;
+      }
+      providerRuntimeOwned = false;
+      plugins.forEach(plugin => { if (plugin.state !== 'idle') plugin.handleDisconnect(); });
+      return;
+    }
+    if (!current || current.expiresAt <= Date.now()) {
+      if (await claimProviderRuntimeLease() && messenger.getSessionId()) notifyPluginsOfSession(messenger.getSessionId());
+    }
+  }, providerRuntimeLeaseHeartbeatMs);
+}
+
+function guardPluginRuntimeControls(plugin) {
+  const connect = plugin.handleConnect.bind(plugin);
+  plugin.handleConnect = () => {
+    if (isStandaloneOverlay || providerRuntimeOwned) return connect();
+    void claimProviderRuntimeLease().then(claimed => {
+      if (claimed) connect();
+      else updateSessionStatus('The other SoR dock is managing the live chat connection.', 'info');
+    });
+  };
+  const disconnect = plugin.handleDisconnect.bind(plugin);
+  plugin.handleDisconnect = () => {
+    if (isStandaloneOverlay || providerRuntimeOwned) disconnect();
+    else updateSessionStatus('The other SoR dock is managing the live chat connection.', 'info');
+  };
+}
 
 function debugActivityTrace(label, detail) {
   if (!debugEnabled) {
@@ -730,7 +815,7 @@ function startSession(sessionId) {
 
   storage.set(sessionKey, value);
   messenger.setSessionId(value);
-  localChatRelay.setSessionId(value, { mode: isActivityPopoutView ? 'receive' : (isStandaloneOverlay ? 'off' : 'publish') });
+  localChatRelay.setSessionId(value, { mode: isStandaloneOverlay ? 'off' : 'duplex' });
   elements.sessionInput.value = value;
 
   if (elements.sessionTest) {
@@ -744,7 +829,7 @@ function startSession(sessionId) {
 
   const sessionChanged = !previous || previous !== value;
 
-  if (sessionChanged) {
+  if (sessionChanged && !isActivityPopoutView) {
     addActivity({
       plugin: 'system',
       message: `Session set to ${safeHtml(value)}`,
@@ -824,7 +909,7 @@ function addActivity(entry, { publishToLocalRelay = true } = {}) {
 
   renderActivity();
 
-  if (publishToLocalRelay && normalized.kind === 'event' && !isActivityPopoutView && !isStandaloneOverlay) {
+  if (publishToLocalRelay && normalized.kind === 'event' && !isStandaloneOverlay) {
     localChatRelay.publish(normalized.payload);
   }
 
@@ -961,6 +1046,7 @@ function renderActivity() {
   }
 
   if (!visibleEntries.length) {
+    if (isActivityPopoutView && !activityState.filters.donationsOnly) return;
     const empty = document.createElement('p');
     empty.className = 'activity-empty';
     empty.textContent = activityState.filters.donationsOnly
@@ -1115,7 +1201,7 @@ function buildStatusNode(entry) {
   message.textContent = entry.message || '';
   row.appendChild(message);
 
-  if (entry.detail !== undefined) {
+  if (entry.detail !== undefined && debugEnabled) {
     const detail = document.createElement('pre');
     detail.className = 'activity-status__detail';
     detail.textContent = typeof entry.detail === 'string' ? entry.detail : JSON.stringify(entry.detail, null, 2);
@@ -1474,7 +1560,7 @@ function buildSpeechText(payload) {
   return '';
 }
 
-function clearActivity() {
+function clearActivity({ broadcast = true } = {}) {
   activityEntries.length = 0;
   activityById.clear();
   activityState.lastSpokenId = null;
@@ -1486,6 +1572,13 @@ function clearActivity() {
     }
   }
   renderActivity();
+  if (broadcast && !isStandaloneOverlay && messenger.getSessionId()) {
+    localChatRelay.publish({
+      type: 'sor-control', action: 'clear',
+      id: `sor-clear-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      timestamp: Date.now()
+    });
+  }
 }
 
 function setDonationsOnly(enabled, { persist = true } = {}) {
@@ -1703,8 +1796,10 @@ function applyActivityPopoutLayout() {
 
   const heading = document.getElementById('activity-heading');
   if (heading) {
-    heading.textContent = 'SoR CHAT';
+    heading.hidden = true;
+    heading.setAttribute('aria-hidden', 'true');
   }
+  if (elements.chatComposer) elements.chatComposer.hidden = false;
 
   const relayStatus = document.getElementById('chat-relay-status');
   if (relayStatus) {
@@ -1884,6 +1979,120 @@ function collectRelayPayloads(input) {
   return [input];
 }
 
+function handleRelayControl(payload) {
+  if (!payload || payload.type !== 'sor-control') return;
+  if (payload.action === 'clear') {
+    clearActivity({ broadcast: false });
+    return;
+  }
+  if (payload.action === 'send-message') {
+    if (!providerRuntimeOwned || !payload.requestId || processedCreatorSendIds.has(payload.requestId)) return;
+    processedCreatorSendIds.add(payload.requestId);
+    if (processedCreatorSendIds.size > 200) processedCreatorSendIds.delete(processedCreatorSendIds.values().next().value);
+    void executeCreatorMessageCommand(payload);
+    return;
+  }
+  if (payload.action === 'send-result' && isActivityPopoutView) {
+    pendingCreatorSendIds.delete(payload.requestId);
+    const results = Array.isArray(payload.results) ? payload.results : [];
+    const summary = results.map(result => `${result.platform === 'youtube' ? 'YouTube' : 'Twitch'}: ${result.ok ? 'sent' : (result.error || 'failed')}`).join(' · ');
+    setCreatorComposerStatus(summary || 'Message delivery returned no result.', results.length && results.every(result => result.ok) ? 'success' : 'error');
+  }
+}
+
+async function executeCreatorMessageCommand(command) {
+  const results = await Promise.all((command.targets || []).map(async platform => {
+    try {
+      const plugin = pluginMap.get(platform);
+      if (!plugin || typeof plugin.sendChatMessage !== 'function') throw new Error(`${platform} sender is unavailable.`);
+      await plugin.sendChatMessage(command.text);
+      return { platform, ok: true };
+    } catch (error) {
+      return { platform, ok: false, error: error?.message || String(error) };
+    }
+  }));
+  await localChatRelay.publish({ type: 'sor-control', action: 'send-result', requestId: command.requestId, results, timestamp: Date.now() });
+}
+
+function setCreatorComposerStatus(message, state = 'idle') {
+  if (!elements.chatComposerStatus) return;
+  elements.chatComposerStatus.textContent = message || '';
+  elements.chatComposerStatus.dataset.state = state;
+}
+
+function insertCreatorEmoji(emoji) {
+  const input = elements.chatComposerInput;
+  if (!input) return;
+  const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+  const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : start;
+  input.setRangeText(emoji, start, end, 'end');
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.focus();
+}
+
+async function submitCreatorChatMessage() {
+  const text = (elements.chatComposerInput?.value || '').trim();
+  const targets = [
+    elements.chatSendYoutube?.checked ? 'youtube' : null,
+    elements.chatSendTwitch?.checked ? 'twitch' : null
+  ].filter(Boolean);
+  if (!text) return setCreatorComposerStatus('Type a message first.', 'error');
+  if (!targets.length) return setCreatorComposerStatus('Select YouTube, Twitch, or both.', 'error');
+  if (!messenger.getSessionId()) return setCreatorComposerStatus('The shared chat session is not ready.', 'error');
+
+  const requestId = `creator-send-${Date.now()}-${++creatorSendCounter}`;
+  pendingCreatorSendIds.add(requestId);
+  setCreatorComposerStatus('Sending…', 'idle');
+  const accepted = await localChatRelay.publish({ type: 'sor-control', action: 'send-message', requestId, text, targets, timestamp: Date.now() });
+  if (!accepted) {
+    pendingCreatorSendIds.delete(requestId);
+    setCreatorComposerStatus('The local chat relay is unavailable; message was not sent.', 'error');
+    return;
+  }
+  elements.chatComposerInput.value = '';
+  elements.chatComposerInput.style.height = '';
+}
+
+function initChatComposer() {
+  if (!elements.chatComposer) return;
+  const relayStatus = document.getElementById('chat-relay-status');
+  const sendButton = document.getElementById('chat-composer-send');
+  if (sendButton) sendButton.disabled = relayStatus?.dataset.state !== 'connected';
+  elements.chatComposer.addEventListener('submit', event => {
+    event.preventDefault();
+    void submitCreatorChatMessage();
+  });
+  elements.chatComposerInput?.addEventListener('input', () => {
+    const input = elements.chatComposerInput;
+    input.style.height = 'auto';
+    input.style.height = `${Math.min(input.scrollHeight, 112)}px`;
+  });
+  elements.chatComposerInput?.addEventListener('keydown', event => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      elements.chatComposer.requestSubmit();
+    }
+  });
+  elements.chatEmojiToggle?.addEventListener('click', () => {
+    const open = elements.chatEmojiPicker?.hidden;
+    if (elements.chatEmojiPicker) elements.chatEmojiPicker.hidden = !open;
+    elements.chatEmojiToggle?.setAttribute('aria-expanded', String(Boolean(open)));
+  });
+  elements.chatEmojiPicker?.querySelectorAll('[data-emoji]').forEach(button => {
+    button.addEventListener('click', () => {
+      insertCreatorEmoji(button.dataset.emoji || '');
+      if (elements.chatEmojiPicker) elements.chatEmojiPicker.hidden = true;
+      elements.chatEmojiToggle?.setAttribute('aria-expanded', 'false');
+    });
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!elements.chatEmojiPicker || elements.chatEmojiPicker.hidden) return;
+    if (event.target === elements.chatEmojiToggle || elements.chatEmojiPicker.contains(event.target)) return;
+    elements.chatEmojiPicker.hidden = true;
+    elements.chatEmojiToggle?.setAttribute('aria-expanded', 'false');
+  });
+}
+
 function handleRelayMessage(message) {
   const payloads = collectRelayPayloads(message);
   if (!payloads.length) {
@@ -1892,6 +2101,10 @@ function handleRelayMessage(message) {
 
   payloads.forEach((payload) => {
     if (!payload || typeof payload !== 'object') {
+      return;
+    }
+    if (payload.type === 'sor-control') {
+      handleRelayControl(payload);
       return;
     }
 
@@ -1921,7 +2134,6 @@ function handleSendTestMessage() {
   addActivity({
     plugin: 'system',
     message: `Sent test message (${message.type || 'test'})`,
-    detail: message,
     timestamp: Date.now()
   });
 
@@ -1931,6 +2143,7 @@ function handleSendTestMessage() {
 }
 
 function notifyPluginsOfSession(sessionId) {
+  if (!isStandaloneOverlay && !providerRuntimeOwned) return;
   plugins.forEach((plugin) => {
     if (typeof plugin.handleSessionStarted === 'function') {
       plugin.handleSessionStarted(sessionId);
@@ -1981,6 +2194,7 @@ function mountAllPlugins() {
   elements.sourceList.innerHTML = '';
   plugins.forEach((plugin) => {
     plugin.mount(elements.sourceList);
+    guardPluginRuntimeControls(plugin);
   });
 }
 
@@ -2173,6 +2387,7 @@ async function init() {
   ['obs-dock-url', 'obs-overlay-url'].forEach(id => {
     document.getElementById(id)?.addEventListener('click', event => event.target.select());
   });
+  if (!isStandaloneOverlay) await claimProviderRuntimeLease();
   setSessionIndicator('idle', 'Session idle');
   initOverlayToggleControls();
   document.addEventListener('fullscreenchange', handleFullscreenChange);
@@ -2199,7 +2414,7 @@ async function init() {
   elements.sessionApply.addEventListener('click', () => startSession());
   elements.sessionCopy.addEventListener('click', () => handleCopyLink());
   elements.sessionTest?.addEventListener('click', () => handleSendTestMessage());
-  elements.activityClear.addEventListener('click', clearActivity);
+  elements.activityClear.addEventListener('click', () => clearActivity());
   elements.activityFilterDonations?.addEventListener('change', (event) => {
     const target = event.target;
     setDonationsOnly(Boolean(target && target.checked));
@@ -2247,8 +2462,7 @@ async function init() {
 
   updateFullscreenControl();
 
-  if (!isActivityPopoutView) {
-    plugins = [
+  plugins = [
 
       createYoutubePluginInstance(youtubeStreamingEnabled),
 
@@ -2280,12 +2494,12 @@ async function init() {
         onStatus: ({ plugin, state }) => addActivity({ kind: 'debug', plugin, message: `Status changed: ${state}`, timestamp: Date.now() })
       }));
     }
+  rebuildPluginMap();
+  if (!isActivityPopoutView) {
     mountAllPlugins();
-  } else {
-    plugins = [];
   }
 
-  if (!isActivityPopoutView) {
+  {
     const youtubePlugin = pluginMap.get('youtube');
     if (youtubePlugin && typeof youtubePlugin.restoreLocalAuth === 'function') {
       await youtubePlugin.restoreLocalAuth();
@@ -2297,6 +2511,8 @@ async function init() {
   }
 
   startSession(storedSession);
+  if (!isStandaloneOverlay) startProviderRuntimeLeaseMonitor();
+  initChatComposer();
   if (!isActivityPopoutView) {
     processOAuthCallback(pluginMap).catch((err) => {
       console.error('OAuth processing failed', err);
@@ -2316,7 +2532,10 @@ async function init() {
 }
 
 
-window.addEventListener('beforeunload', () => localChatRelay.close());
+window.addEventListener('beforeunload', () => {
+  releaseProviderRuntimeLease();
+  localChatRelay.close();
+});
 
 init().catch((error) => {
   console.error('SoR STREAM CONTROL initialization failed', error);
