@@ -567,15 +567,18 @@ test('YouTube Streaming API treats offlineAt as a terminal live-stream signal', 
     nextPageToken: 'offline-page-token',
     items: []
   }));
+  let payloadRead = false;
   const reader = {
     async read() {
+      if (payloadRead) return { value: undefined, done: true };
+      payloadRead = true;
       return { value: encodedPayload, done: false };
     },
     releaseLock() {}
   };
   const client = createYouTubeLiveChat({
     mode: 'stream',
-    retry: { minDelayMs: 5, maxDelayMs: 5, factor: 1 },
+    retry: { minDelayMs: 1000, maxDelayMs: 1000, factor: 1 },
     tokenProvider: async () => ({ accessToken: 'fixture-token' }),
     fetchImplementation: async () => ({
       ok: true,
