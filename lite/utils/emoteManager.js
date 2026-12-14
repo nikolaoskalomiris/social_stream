@@ -2,6 +2,7 @@ import { YOUTUBE_LIVE_CHAT_EMOTES } from './youtubeLiveChatEmotes.js';
 
 const CHANNEL_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const GLOBAL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const YOUTUBE_NATIVE_CACHE_TTL_MS = 15 * 60 * 1000; // refreshed per active broadcast
 const TOKEN_REGEX = /(?<=^|\s)(\S+?)(?=$|\s)/g;
 
 function escapeAttribute(value) {
@@ -164,7 +165,7 @@ function replaceEmotesWithImages(message, emoteMap) {
   return changed ? template.innerHTML : message;
 }
 
-function replaceYouTubeShortcodesWithImages(message) {
+function replaceYouTubeShortcodesWithImages(message, emoteMap = YOUTUBE_LIVE_CHAT_EMOTES) {
   if (typeof message !== 'string' || !message) return message;
 
   const template = document.createElement('template');
@@ -181,14 +182,14 @@ function replaceYouTubeShortcodesWithImages(message) {
   let changed = false;
   nodes.forEach(node => {
     const text = node.nodeValue || '';
-    const pattern = /:[a-z0-9_-]+:/gi;
+    const pattern = /:[^:\\s]+:/gu;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
     let nodeChanged = false;
     let match;
 
     while ((match = pattern.exec(text))) {
-      const imageUrl = YOUTUBE_LIVE_CHAT_EMOTES[match[0].toLowerCase()];
+      const imageUrl = emoteMap?.[match[0].toLowerCase()];
       if (!imageUrl) continue;
 
       if (match.index > cursor) {
@@ -232,6 +233,8 @@ export class EmoteManager {
     this.channelPromises = new Map();
     this.globalCache = new Map();
     this.globalPromises = new Map();
+    this.youtubeNativeCache = new Map();
+    this.youtubeNativePromises = new Map();
   }
 
   buildChannelKey(context = {}) {
@@ -244,11 +247,19 @@ export class EmoteManager {
   }
 
   async prepareChannel(context = {}) {
-    try {
-      await this.ensureChannelMap(context);
-    } catch (err) {
-      console.warn('Emote warmup failed', err);
+    const tasks = [
+      this.ensureChannelMap(context).catch(err => {
+        console.warn('Emote warmup failed', err);
+        return null;
+      })
+    ];
+    if (String(context.platform || '').toLowerCase() === 'youtube' && context.videoId) {
+      tasks.push(this.ensureYouTubeNativeEmotes(context.videoId).catch(err => {
+        console.warn('YouTube native emote metadata is unavailable; using the bundled fallback map.', err);
+        return null;
+      }));
     }
+    await Promise.all(tasks);
   }
 
   async render(text, context = {}) {
@@ -269,9 +280,80 @@ export class EmoteManager {
     }
 
     if (platform === 'youtube') {
-      rendered = replaceYouTubeShortcodesWithImages(rendered);
+      let dynamicEmotes = null;
+      if (context.videoId) {
+        try {
+          dynamicEmotes = await this.ensureYouTubeNativeEmotes(context.videoId);
+        } catch (err) {
+          console.warn('YouTube native emote refresh failed; using the bundled fallback map.', err);
+        }
+      }
+      // Use current picker metadata first; the bundled map remains a fallback
+      // for manually supplied chat IDs, hidden legacy shortcuts, and outages.
+      const youtubeEmotes = dynamicEmotes
+        ? { ...YOUTUBE_LIVE_CHAT_EMOTES, ...dynamicEmotes }
+        : YOUTUBE_LIVE_CHAT_EMOTES;
+      rendered = replaceYouTubeShortcodesWithImages(rendered, youtubeEmotes);
     }
     return rendered;
+  }
+
+  async ensureYouTubeNativeEmotes(videoId) {
+    const key = String(videoId || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(key)) return null;
+
+    const now = Date.now();
+    const cached = this.youtubeNativeCache.get(key);
+    if (cached && now - cached.timestamp < YOUTUBE_NATIVE_CACHE_TTL_MS) {
+      return cached.map;
+    }
+    if (this.youtubeNativePromises.has(key)) {
+      return this.youtubeNativePromises.get(key);
+    }
+
+    const promise = this.fetchYouTubeNativeEmotes(key)
+      .then(map => {
+        if (!map || typeof map !== 'object' || Array.isArray(map)) {
+          throw new Error('YouTube emote metadata response was not a map.');
+        }
+        const validated = {};
+        for (const [shortcut, imageUrl] of Object.entries(map)) {
+          if (!/^:[^:\\s]+:$/u.test(shortcut) || typeof imageUrl !== 'string') continue;
+          try {
+            const url = new URL(imageUrl);
+            if (url.protocol !== 'https:' ||
+                !(url.hostname.endsWith('.ggpht.com') || url.hostname.endsWith('.googleusercontent.com'))) {
+              continue;
+            }
+            validated[shortcut.toLowerCase()] = url.toString();
+          } catch (_) {}
+        }
+        if (!Object.keys(validated).length) {
+          throw new Error('YouTube did not return any usable native emote shortcuts.');
+        }
+        this.youtubeNativeCache.set(key, { map: validated, timestamp: Date.now() });
+        return validated;
+      })
+      .finally(() => {
+        this.youtubeNativePromises.delete(key);
+      });
+
+    this.youtubeNativePromises.set(key, promise);
+    return promise;
+  }
+
+  async fetchYouTubeNativeEmotes(videoId) {
+    const endpoint = new URL('/api/youtube/emotes', window.location.href);
+    endpoint.searchParams.set('videoId', videoId);
+    const response = await fetch(endpoint.toString(), {
+      headers: { Accept: 'application/json' },
+      cache: 'no-store'
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data?.error || `YouTube emote metadata returned HTTP ${response.status}.`);
+    }
+    return data?.emotes || {};
   }
 
   async ensureChannelMap(context = {}) {
