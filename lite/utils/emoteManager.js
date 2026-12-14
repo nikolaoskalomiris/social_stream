@@ -182,7 +182,7 @@ function replaceYouTubeShortcodesWithImages(message, emoteMap = YOUTUBE_LIVE_CHA
   let changed = false;
   nodes.forEach(node => {
     const text = node.nodeValue || '';
-    const pattern = /:[^:\\s]+:/gu;
+    const pattern = /:[^:\s]+:/gu;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
     let nodeChanged = false;
@@ -318,7 +318,7 @@ export class EmoteManager {
         }
         const validated = {};
         for (const [shortcut, imageUrl] of Object.entries(map)) {
-          if (!/^:[^:\\s]+:$/u.test(shortcut) || typeof imageUrl !== 'string') continue;
+          if (!/^:[^:\s]+:$/u.test(shortcut) || typeof imageUrl !== 'string') continue;
           try {
             const url = new URL(imageUrl);
             if (url.protocol !== 'https:' ||
