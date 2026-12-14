@@ -540,7 +540,8 @@ export class YoutubePlugin extends BasePlugin {
       reason.includes('livechatinactive') ||
       reason.includes('livechatdisabled') ||
       reason.includes('livechatnotavailable') ||
-      reason.includes('livechatunavailable')
+      reason.includes('livechatunavailable') ||
+      reason.includes('livestreamoffline')
     )) {
       return true;
     }
