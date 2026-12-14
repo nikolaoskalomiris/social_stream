@@ -66,7 +66,15 @@ export function applyProviderRuntimeStatus(
   const meta = typeof payload.meta?.message === 'string'
     ? { message: payload.meta.message.slice(0, 1000) }
     : null;
+  const currentMessage = typeof plugin.stateMeta?.message === 'string'
+    ? plugin.stateMeta.message
+    : null;
+  const nextMessage = meta?.message || null;
 
-  plugin.setState(payload.state, meta);
+  // Snapshots may be requested repeatedly while a second dock reconnects.
+  // Avoid duplicate status callbacks/activity rows for an unchanged state.
+  if (plugin.state !== payload.state || currentMessage !== nextMessage) {
+    plugin.setState(payload.state, meta);
+  }
   return true;
 }
