@@ -135,6 +135,9 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         status: Number(error?.status) || 403,
         reason: error?.detail?.error?.errors?.[0]?.reason || error?.code || null
       }, { kind: 'warn' });
+      // A stream restart may leave a continuation token from the old reader.
+      // Begin the REST fallback from current recent history instead.
+      this.nextPageToken = null;
       super.startListening();
     } catch (probeError) {
       if (setupGeneration !== this.liveChatSetupGeneration || this.state !== 'connected') {
