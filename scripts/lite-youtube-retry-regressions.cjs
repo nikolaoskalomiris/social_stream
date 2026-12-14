@@ -275,6 +275,21 @@ async function reservePort() {
           error: { message: 'Quota exceeded.', errors: [{ reason: 'quotaExceeded' }] }
         }, 403, 'liveChat.messages')
       );
+      const streamingEndedReasonRecognized = poll.isLiveChatInactiveError({
+        status: 403,
+        code: 'liveChatEnded',
+        detail: { error: { errors: [{ reason: 'liveChatEnded' }] } }
+      });
+      const streamingDisabledReasonRecognized = poll.isLiveChatInactiveError({
+        status: 403,
+        code: 'forbidden',
+        detail: { error: { errors: [{ reason: 'liveChatDisabled' }] } }
+      });
+      const genericForbiddenNotAssumedEnded = poll.isLiveChatInactiveError({
+        status: 403,
+        code: 'forbidden',
+        detail: { error: { errors: [{ reason: 'forbidden' }] } }
+      });
 
       localStorage.removeItem('ssn-lite::youtube.subscriberCache');
       const subscribers = makePlugin();
@@ -363,6 +378,9 @@ async function reservePort() {
         newBroadcastStarts,
         rateLimitIsTransient,
         quotaIsNotTransient,
+        streamingEndedReasonRecognized,
+        streamingDisabledReasonRecognized,
+        genericForbiddenNotAssumedEnded,
         storedChatResolution,
         storedChatEmoteContext,
         subscriberBaseline,
@@ -429,6 +447,12 @@ async function reservePort() {
       'YouTube rateLimitExceeded errors must be retried');
     assert.equal(result.quotaIsNotTransient, false,
       'Daily quota exhaustion must not enter the transient retry loop');
+    assert.equal(result.streamingEndedReasonRecognized, true,
+      'The Streaming API liveChatEnded reason must be recognized from error.code/detail');
+    assert.equal(result.streamingDisabledReasonRecognized, true,
+      'The Streaming API liveChatDisabled reason must enter broadcast recovery');
+    assert.equal(result.genericForbiddenNotAssumedEnded, false,
+      'A generic Streaming API forbidden reason must be probed before classifying the chat as ended');
     assert.deepEqual(result.storedChatResolution, {
       id: 'fixture-stored-live-chat-id',
       source: 'auto'
