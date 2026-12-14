@@ -748,7 +748,7 @@ export class YoutubePlugin extends BasePlugin {
       throw new Error('YouTube chat sending is not authorized. Sign out of YouTube in SoR CAPTURE, then sign in again to grant the YouTube chat permission.');
     }
 
-    const response = await fetch('https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet', {
+    const response = await fetch('https://youtube.googleapis.com/youtube/v3/liveChat/messages?part=snippet', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.token.accessToken}`,
