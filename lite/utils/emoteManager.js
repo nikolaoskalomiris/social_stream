@@ -295,11 +295,12 @@ export class EmoteManager {
       // Keep the bundled lookup only when native metadata is unavailable.
       const youtubeEmotes = dynamicEmotes
         ? {
+            ...dynamicEmotes,
             // These built-in chat shortcuts are not consistently listed in
-            // YouTube's current picker metadata, but remain valid in messages.
+            // YouTube's current picker metadata. Keep their verified native
+            // image IDs authoritative even if picker metadata contains stale URLs.
             ':face-red-droopy-eyes:': YOUTUBE_LIVE_CHAT_EMOTES[':face-red-droopy-eyes:'],
-            ':elbowbump:': YOUTUBE_LIVE_CHAT_EMOTES[':elbowbump:'],
-            ...dynamicEmotes
+            ':elbowbump:': YOUTUBE_LIVE_CHAT_EMOTES[':elbowbump:']
           }
         : YOUTUBE_LIVE_CHAT_EMOTES;
       rendered = replaceYouTubeShortcodesWithImages(rendered, youtubeEmotes);
