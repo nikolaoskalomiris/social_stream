@@ -5,6 +5,7 @@ const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { createRequire } = require('node:module');
 
 const packages = {
   lite: [
@@ -20,19 +21,19 @@ const packages = {
     ['tests/lite-chat-previews.test.cjs'],
     ['scripts/youtube-own-broadcast-autoconnect.test.cjs']
   ],
-  upstreamKick: [
-    ['tests/kick-badges-electron.test.cjs'],
-    ['tests/kick-feed-security.test.cjs'],
-    ['tests/kick-gifts-dom.test.js'],
-    ['tests/kick-replies.test.js'],
-    ['tests/kick-websocket-assets.test.js']
-  ],
   critical: [
     ['--test',
       'scripts/youtube-streaming-lifecycle.test.cjs',
       'tests/review-critical-regressions.test.cjs',
       'tests/youtube-polling-status.test.cjs',
       'tests/youtube-text-parser.test.cjs']
+  ],
+  upstreamKick: [
+    ['tests/kick-badges-electron.test.cjs'],
+    ['tests/kick-feed-security.test.cjs'],
+    ['tests/kick-gifts-dom.test.js'],
+    ['tests/kick-replies.test.js'],
+    ['tests/kick-websocket-assets.test.js']
   ]
 };
 
@@ -92,11 +93,45 @@ if (!env.NODE_PATH) {
   if (fs.existsSync(localModules)) env.NODE_PATH = localModules;
 }
 
+function getOptionalCommandSkipReason(command) {
+  if (command.length !== 1 || command[0] !== 'tests/kick-badges-electron.test.cjs') {
+    return null;
+  }
+
+  // This integration test exercises the separate SSApp Electron application.
+  // Keep the upstream test unchanged, but do not fail the SoR suite when that
+  // optional sibling checkout or its Electron test helper is unavailable.
+  const appRoot = path.resolve(env.SSAPP_REPO || path.join(process.cwd(), '../ssapp'));
+  const appPackage = path.join(appRoot, 'package.json');
+  if (!fs.existsSync(appPackage)) {
+    return 'SSApp checkout not found at ' + appRoot + ' (set SSAPP_REPO to its path)';
+  }
+
+  try {
+    const appRequire = createRequire(appPackage);
+    appRequire.resolve('playwright-core');
+    appRequire.resolve('./tests/electron/helpers/electron-launch');
+  } catch (error) {
+    return 'SSApp Electron prerequisites unavailable at ' + appRoot + ': ' +
+      (error && error.message ? error.message : String(error));
+  }
+
+  return null;
+}
+
 let passed = 0;
+let skipped = 0;
 const total = selected.reduce((sum, name) => sum + packages[name].length, 0);
 for (const name of selected) {
   process.stdout.write('\n=== ' + labels[name] + ' ===\n');
   for (const command of packages[name]) {
+    const skipReason = getOptionalCommandSkipReason(command);
+    if (skipReason) {
+      process.stdout.write('SKIP: node ' + command.join(' ') + ' (' + skipReason + ')\\n');
+      skipped += 1;
+      continue;
+    }
+
     const result = spawnSync(process.execPath, command, {
       cwd: process.cwd(),
       env,
@@ -113,4 +148,7 @@ for (const name of selected) {
     passed += 1;
   }
 }
-process.stdout.write('\nPASS: ' + passed + '/' + total + ' regression commands.\n');
+process.stdout.write(
+  '\nPASS: ' + passed + '/' + (total - skipped) + ' executed regression commands.' +
+  (skipped ? ' (' + skipped + ' optional command(s) skipped).\n' : '\n')
+);
