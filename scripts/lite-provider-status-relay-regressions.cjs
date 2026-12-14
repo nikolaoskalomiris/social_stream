@@ -47,7 +47,13 @@ const path = require('node:path');
 
   const transitions = [];
   const capturePlugin = {
+    state: 'idle',
+    stateMeta: null,
     setState(state, meta) {
+      // Mirror BasePlugin.setState(): production instances retain the new
+      // state and metadata before notifying the status callback.
+      this.state = state;
+      this.stateMeta = meta || null;
       transitions.push({ state, meta });
     }
   };
