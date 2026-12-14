@@ -10,6 +10,7 @@ const youtube = fs.readFileSync(path.join(root, 'lite/plugins/youtubePlugin.js')
 const twitch = fs.readFileSync(path.join(root, 'lite/plugins/twitchPlugin.js'), 'utf8');
 const chatClient = fs.readFileSync(path.join(root, 'providers/twitch/chatClient.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'lite/app.js'), 'utf8');
+const basePlugin = fs.readFileSync(path.join(root, 'lite/plugins/basePlugin.js'), 'utf8');
 const index = fs.readFileSync(path.join(root, 'lite/index.html'), 'utf8');
 
 assert.ok(server.includes('https://www.googleapis.com/auth/youtube.force-ssl'),
@@ -21,6 +22,12 @@ assert.ok(app.includes("if (isActivityPopoutView && normalized.kind !== 'event')
   app.includes("action: 'activity-log'") &&
   app.includes("if (payload.action === 'activity-log')"),
   'SoR CHAT must relay system/connection diagnostics to Capture instead of rendering them');
+assert.ok(youtube.includes('async pollRecentSubscribers()') &&
+  youtube.includes("this.publish(message, { note: 'New YouTube subscriber relayed' })") &&
+  basePlugin.includes('this.onActivity({') &&
+  app.includes('onActivity: addActivity') &&
+  app.includes("if (publishToLocalRelay && normalized.kind === 'event'"),
+  'YouTube follower notifications must use the regular Activity and local-relay event pipeline');
 assert.ok(index.includes('placeholder="Type message..."') &&
   !index.includes('Message as your creator account'),
   'The creator composer must use the concise Type message placeholder');
@@ -36,6 +43,8 @@ assert.ok(youtube.includes('hasYouTubeChatSendScope') && youtube.includes('YOUTU
 assert.ok(twitch.includes("scopes.includes('chat:edit')") &&
   twitch.includes('this.chatClient.sendMessage(text'),
   'Twitch sender must require chat:edit and delegate to the connected IRC client');
+assert.ok(twitch.includes('!payload.meta?.gifLabel'),
+  'Twitch GIF labels must remain media metadata instead of appearing as chat text');
 assert.ok(chatClient.includes('return state.client.say(`#${channel}`, message);'),
   'Twitch chat client must use the joined IRC channel when sending');
 assert.ok(app.includes("action: 'send-message'") &&

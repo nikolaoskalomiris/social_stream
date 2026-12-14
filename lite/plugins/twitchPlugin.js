@@ -932,7 +932,7 @@ export class TwitchPlugin extends BasePlugin {
       } catch (err) {
         this.debugLog('Failed to render native Twitch emotes', { error: err?.message || err });
       }
-    } else if (!payload.chatmessage && rawMessage) {
+    } else if (!payload.chatmessage && rawMessage && !payload.meta?.gifLabel) {
       // Match the payload format: keep plain fallback text literal; encode only HTML-mode output.
       payload.chatmessage = textOnly ? String(rawMessage) : safeHtml(rawMessage);
     }

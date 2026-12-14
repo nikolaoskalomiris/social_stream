@@ -1,3 +1,5 @@
+import { YOUTUBE_LIVE_CHAT_EMOTES } from './youtubeLiveChatEmotes.js';
+
 const CHANNEL_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const GLOBAL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const TOKEN_REGEX = /(?<=^|\s)(\S+?)(?=$|\s)/g;
@@ -162,6 +164,56 @@ function replaceEmotesWithImages(message, emoteMap) {
   return changed ? template.innerHTML : message;
 }
 
+function replaceYouTubeShortcodesWithImages(message) {
+  if (typeof message !== 'string' || !message) return message;
+
+  const template = document.createElement('template');
+  template.innerHTML = message;
+  const walker = document.createTreeWalker(template.content, 4); // SHOW_TEXT
+  const nodes = [];
+  while (walker.nextNode()) {
+    const node = walker.currentNode;
+    if (node.parentElement && !node.parentElement.closest('script, style, textarea')) {
+      nodes.push(node);
+    }
+  }
+
+  let changed = false;
+  nodes.forEach(node => {
+    const text = node.nodeValue || '';
+    const pattern = /:[a-z0-9_-]+:/gi;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    let match;
+
+    while ((match = pattern.exec(text))) {
+      const imageUrl = YOUTUBE_LIVE_CHAT_EMOTES[match[0].toLowerCase()];
+      if (!imageUrl) continue;
+
+      if (match.index > cursor) {
+        fragment.appendChild(document.createTextNode(text.slice(cursor, match.index)));
+      }
+      const image = document.createElement('img');
+      image.className = 'youtube-native-emote';
+      image.src = imageUrl;
+      image.alt = match[0];
+      image.title = match[0];
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      fragment.appendChild(image);
+      cursor = pattern.lastIndex;
+      changed = true;
+    }
+
+    if (changed && cursor > 0) {
+      if (cursor < text.length) fragment.appendChild(document.createTextNode(text.slice(cursor)));
+      node.replaceWith(fragment);
+    }
+  });
+
+  return changed ? template.innerHTML : message;
+}
+
 async function fetchJson(url) {
   const response = await fetch(url, { cache: 'no-store' });
   if (!response.ok) {
@@ -201,17 +253,23 @@ export class EmoteManager {
     if (typeof text !== 'string' || !text.trim()) {
       return text;
     }
+
+    const platform = String(context.platform || 'unknown').toLowerCase();
+    let rendered = text;
     try {
       const entry = await this.ensureChannelMap(context);
       const map = entry && entry.map;
-      if (!map || !Object.keys(map).length) {
-        return text;
+      if (map && Object.keys(map).length) {
+        rendered = replaceEmotesWithImages(rendered, map);
       }
-      return replaceEmotesWithImages(text, map);
     } catch (err) {
       console.warn('Emote render failed', err);
-      return text;
     }
+
+    if (platform === 'youtube') {
+      rendered = replaceYouTubeShortcodesWithImages(rendered);
+    }
+    return rendered;
   }
 
   async ensureChannelMap(context = {}) {

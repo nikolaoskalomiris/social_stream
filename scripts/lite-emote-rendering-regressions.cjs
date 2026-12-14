@@ -12,6 +12,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.goto('http://127.0.0.1:4248/lite/index.html');
     const results = await page.evaluate(async () => {
       const { EmoteManager } = await import('/lite/utils/emoteManager.js');
+      const { TwitchPlugin } = await import('/lite/plugins/twitchPlugin.js');
       const manager = new EmoteManager();
       manager.fetchChannelEmotes = async () => ({ Wave: '/wave.png', Overlay: { url: '/overlay.png', zw: true } });
       const input = '<i><small>Wave</small></i> <img src="/native.png" alt="hello Wave there"> Wave';
@@ -21,6 +22,50 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       const plain = await manager.render('hello &amp; &lt;world&gt; Wave Overlay', { platform: 'twitch', userId: 'fixture' });
       const plainContainer = document.createElement('div');
       plainContainer.innerHTML = plain;
+
+      const youtubeManager = new EmoteManager();
+      youtubeManager.fetchChannelEmotes = async () => ({});
+      const youtubeShortcodes = [
+        ':person-turqouise-waving:',
+        ':face-red-droopy-eyes:',
+        ':face-blue-smiling:',
+        ':glasses-purple-yellow-diamond:',
+        ':face-pink-tears:'
+      ].join('');
+      const youtubeRendered = await youtubeManager.render(
+        `message ${youtubeShortcodes} unknown :not-a-youtube-emote:`,
+        { platform: 'youtube', channelId: 'fixture-youtube-channel' }
+      );
+      const youtubeContainer = document.createElement('div');
+      youtubeContainer.innerHTML = youtubeRendered;
+
+      const twitchPlugin = new TwitchPlugin({
+        messenger: { getSessionId: () => 'twitch-emote-fixture', send: () => {} },
+        emotes: { render: async value => value }
+      });
+      twitchPlugin.state = 'connected';
+      twitchPlugin.decorateTwitchBadges = () => {};
+      twitchPlugin.buildEmoteContext = () => ({ platform: 'twitch' });
+      const twitchPublished = [];
+      twitchPlugin.publish = payload => { twitchPublished.push(payload); };
+      await twitchPlugin.publishWithDecorations({
+        id: 'fixture-twitch-gif',
+        type: 'twitch',
+        platform: 'twitch',
+        chatname: 'GIF Viewer',
+        chatmessage: '',
+        contentimg: 'https://example.test/fixture.gif',
+        rawMessage: 'celebration gif',
+        meta: { gifLabel: 'celebration gif' }
+      }, { channel: 'fixture', rawMessage: 'celebration gif' });
+      await twitchPlugin.publishWithDecorations({
+        id: 'fixture-twitch-text',
+        type: 'twitch',
+        platform: 'twitch',
+        chatname: 'Text Viewer',
+        chatmessage: ''
+      }, { channel: 'fixture', rawMessage: 'ordinary fallback text' });
+
       return {
         rendered,
         nativeAlt: container.querySelector('img[src="/native.png"]')?.getAttribute('alt'),
@@ -29,6 +74,11 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         plainText: plainContainer.textContent,
         zeroWidth: !!plainContainer.querySelector('.zero-width-span img.zero-width-emote'),
         unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' }),
+        youtubeEmoteCount: youtubeContainer.querySelectorAll('img.youtube-native-emote').length,
+        youtubeEmoteAlts: Array.from(youtubeContainer.querySelectorAll('img.youtube-native-emote')).map(image => image.alt),
+        youtubeUnknownTextPreserved: youtubeContainer.textContent.includes(':not-a-youtube-emote:'),
+        twitchGifChatmessage: twitchPublished[0]?.chatmessage,
+        twitchOrdinaryFallback: twitchPublished[1]?.chatmessage,
         unsupportedKickEmotes: await manager.fetchSevenChannel({ platform: 'kick', userId: 'legacy-kick-channel' })
       };
     });
@@ -38,8 +88,23 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
+    assert.equal(results.youtubeEmoteCount, 5,
+      'Known YouTube live-chat shortcodes must render as images, including adjacent tokens');
+    assert.deepEqual(results.youtubeEmoteAlts, [
+      ':person-turqouise-waving:',
+      ':face-red-droopy-eyes:',
+      ':face-blue-smiling:',
+      ':glasses-purple-yellow-diamond:',
+      ':face-pink-tears:'
+    ]);
+    assert.equal(results.youtubeUnknownTextPreserved, true,
+      'Unknown YouTube colon tokens must remain readable text');
+    assert.equal(results.twitchGifChatmessage, '',
+      'Twitch GIF labels must not be copied into the visible chat-message text');
+    assert.equal(results.twitchOrdinaryFallback, 'ordinary fallback text',
+      'Ordinary Twitch messages must retain their raw-text fallback');
     assert.equal(results.unsupportedKickEmotes, null, 'The Lite emote manager must not query Kick-specific emote endpoints');
-    console.log('Lite emote rendering: attributes, reply markup, escaping, zero-width and unchanged text pass');
+    console.log('Lite emote rendering: Twitch native/third-party emotes, YouTube shortcodes and GIF-only media rendering pass');
   } finally {
     if (browser) await browser.close();
     await new Promise(resolve => server.close(resolve));

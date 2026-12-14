@@ -120,6 +120,48 @@ async function waitForServer(origin, child, output) {
     assert.ok(!(await chat.locator('#activity-log').textContent()).includes('Fixture transient diagnostic'),
       'Provider diagnostics must never appear in SoR CHAT');
 
+    const followerEvent = {
+      id: 'fixture-youtube-follower-event',
+      type: 'youtube',
+      platform: 'youtube',
+      chatname: 'Fixture follower',
+      chatmessage: 'followed',
+      event: 'followed',
+      timestamp: Date.now()
+    };
+    const followerPublish = await capture.evaluate(async ({ session, message }) => {
+      const response = await fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message })
+      });
+      return { ok: response.ok, status: response.status };
+    }, { session, message: followerEvent });
+    if (!followerPublish.ok) throw new Error(`Follower fixture publish failed: HTTP ${followerPublish.status}`);
+    await capture.waitForFunction(() =>
+      Array.from(document.querySelectorAll('#activity-log .activity-item__name'))
+        .some(node => node.textContent === 'Fixture follower'));
+    await chat.waitForFunction(() =>
+      Array.from(document.querySelectorAll('#activity-log .activity-item__name'))
+        .some(node => node.textContent === 'Fixture follower'));
+    assert.equal(await capture.locator('#activity-log .activity-item').count(), 1,
+      'A YouTube follower event must appear once in Capture Activity when Donations only is off');
+    assert.equal(await chat.locator('#activity-log .activity-item').count(), 1,
+      'The same YouTube follower event must be relayed to SoR CHAT');
+    assert.equal(await capture.locator('#activity-filter-donations').isChecked(), false,
+      'The fixture starts with Capture Donations only disabled');
+
+    await capture.locator('#activity-filter-donations').check();
+    await capture.waitForFunction(() =>
+      !Array.from(document.querySelectorAll('#activity-log .activity-item__name'))
+        .some(node => node.textContent === 'Fixture follower'));
+    assert.ok((await chat.locator('#activity-log').textContent()).includes('Fixture follower'),
+      'Capture Donations only must not change the independent SoR CHAT event view');
+    await capture.locator('#activity-filter-donations').uncheck();
+    await capture.waitForFunction(() =>
+      Array.from(document.querySelectorAll('#activity-log .activity-item__name'))
+        .some(node => node.textContent === 'Fixture follower'));
+
     await capture.locator('#session-test').waitFor({ state: 'visible' });
     await capture.locator('#session-test').click();
 
