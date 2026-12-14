@@ -328,7 +328,7 @@ export class EmoteManager {
           try {
             const url = new URL(imageUrl);
             if (url.protocol !== 'https:' ||
-                !(url.hostname.endsWith('.ggpht.com') || url.hostname.endsWith('.googleusercontent.com'))) {
+                !(url.hostname === 'www.gstatic.com' || url.hostname.endsWith('.ggpht.com') || url.hostname.endsWith('.googleusercontent.com'))) {
               continue;
             }
             validated[shortcut.toLowerCase()] = url.toString();
