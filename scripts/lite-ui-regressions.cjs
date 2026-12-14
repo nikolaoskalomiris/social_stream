@@ -584,7 +584,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
     await page.screenshot({ path: 'artifacts/lite-review/guide-mobile.png', fullPage: true });
     await page.evaluate(() => localStorage.setItem('ssn-lite::session.currentId', JSON.stringify('stale-local-session')));
     await page.goto('http://127.0.0.1:4249/lite/index.html?view=activity&session=private-chat-fixture-session');
-    await page.waitForFunction(() => document.body.classList.contains('activity-popout'));
+    // The view class is applied before async auth restoration and startSession().
+    await page.waitForFunction(() => document.body.classList.contains('activity-popout') &&
+      localStorage.getItem('ssn-lite::session.currentId') === JSON.stringify('private-chat-fixture-session'));
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ssn-lite::session.currentId'))), 'private-chat-fixture-session',
       'The explicit SoR CHAT URL session must override stale dock-local storage');
     assert.equal(await page.locator('#activity-heading').isVisible(), false);
