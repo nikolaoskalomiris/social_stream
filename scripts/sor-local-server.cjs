@@ -316,7 +316,7 @@ function handleChatRelayEvents(req, res, url) {
   const replay = replayCandidates.filter(event => {
     const message = event.message;
     if (message?.type !== 'sor-control') return true;
-    if (message.action === 'clear') return true;
+    if (message.action === 'clear' || message.action === 'activity-log') return true;
     // A brand-new CHAT page must never re-send an old creator command. Only
     // EventSource reconnections with Last-Event-ID may receive missed commands.
     return lastEventId !== null && ['send-message', 'send-result', 'auth-updated', 'provider-signout'].includes(message.action);

@@ -914,6 +914,27 @@ function addActivity(entry, { publishToLocalRelay = true } = {}) {
 
   debugActivityTrace('Activity entry accepted', snapshotActivityEntryForDebug(normalized));
 
+  // SoR CHAT is a message display, not a second diagnostics console. When it
+  // owns the provider runtime, relay non-chat activity back to Capture only.
+  if (isActivityPopoutView && normalized.kind !== 'event') {
+    if (publishToLocalRelay && messenger.getSessionId()) {
+      localChatRelay.publish({
+        type: 'sor-control',
+        action: 'activity-log',
+        senderId: providerRuntimeOwnerId,
+        entry: {
+          id: normalized.id,
+          kind: normalized.kind,
+          plugin: normalized.plugin,
+          timestamp: normalized.timestamp,
+          message: normalized.message
+        },
+        timestamp: normalized.timestamp || Date.now()
+      });
+    }
+    return;
+  }
+
   if (normalized.id && activityById.has(normalized.id)) {
     const existingIndex = activityEntries.findIndex((item) => item.id === normalized.id);
     if (existingIndex >= 0) {
@@ -2002,6 +2023,23 @@ function collectRelayPayloads(input) {
 
 function handleRelayControl(payload) {
   if (!payload || payload.type !== 'sor-control') return;
+  if (payload.action === 'activity-log') {
+    const entry = payload.entry;
+    if (!isActivityPopoutView &&
+        typeof payload.senderId === 'string' &&
+        payload.senderId !== providerRuntimeOwnerId &&
+        entry && ['status', 'debug', 'error'].includes(entry.kind) &&
+        typeof entry.message === 'string') {
+      addActivity({
+        id: typeof entry.id === 'string' ? entry.id.slice(0, 160) : undefined,
+        kind: entry.kind,
+        plugin: typeof entry.plugin === 'string' ? entry.plugin.slice(0, 64) : 'system',
+        timestamp: Number(entry.timestamp) || Date.now(),
+        message: entry.message.slice(0, 4000)
+      }, { publishToLocalRelay: false });
+    }
+    return;
+  }
   if (payload.action === 'clear') {
     clearActivity({ broadcast: false });
     return;

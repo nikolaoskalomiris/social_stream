@@ -76,6 +76,10 @@ export class YoutubePlugin extends BasePlugin {
     this.broadcastDiscoveryInFlight = false;
     this.liveChatSetupGeneration = 0;
     this.broadcastWaitingLogged = false;
+    this.broadcastDiscoveryRetryAttempt = 0;
+    this.lastBroadcastDiscoveryRetryLogAt = 0;
+    this.pollRetryAttempt = 0;
+    this.lastPollRetryLogAt = 0;
     this.broadcastDiscoveryInput = null;
 
     const storedChatId = storage.get(CHAT_ID_KEY, '');
@@ -567,7 +571,7 @@ export class YoutubePlugin extends BasePlugin {
 
     const errBody = await res.json().catch(() => ({}));
     if (!isCurrent()) return false;
-    const apiErr = this.createApiError(errBody, res.status, 'liveChat.messages');
+    const apiErr = this.createApiError(errBody, res.status, 'liveChat.messages', res);
     if (this.isLiveChatInactiveError(apiErr)) {
       return false;
     }
@@ -814,9 +818,71 @@ export class YoutubePlugin extends BasePlugin {
     }
   }
 
-  scheduleBroadcastDiscovery() {
+  isTransientApiError(error) {
+    if (!error) return false;
+    const status = Number(error.status) || 0;
+    const reason = String(error.reason || error.code || '')
+      .toLowerCase()
+      .replace(/[\\s_-]+/g, '');
+    const message = String(error.message || '').toLowerCase();
+
+    if ([408, 429, 500, 502, 503, 504].includes(status)) return true;
+    if ([
+      'backenderror',
+      'serviceunavailable',
+      'backendnotconnected',
+      'notready',
+      'internalerror',
+      'ratelimitexceeded',
+      'userratelimitexceeded'
+    ].includes(reason)) return true;
+
+    return error.name === 'TypeError' && /fetch|network|connection/.test(message);
+  }
+
+  getTransientRetryDelay(attempt, baseDelayMs = 5000, retryAfterMs = 0) {
+    const retryIndex = Math.max(1, Number(attempt) || 1) - 1;
+    const baseDelay = Math.max(5000, Number(baseDelayMs) || 5000);
+    const exponentialDelay = Math.min(60000, baseDelay * (2 ** Math.min(retryIndex, 6)));
+    const jitter = Math.floor(Math.random() * Math.min(1000, Math.max(1, Math.floor(exponentialDelay * 0.1))));
+    return Math.max(exponentialDelay + jitter, Number(retryAfterMs) || 0);
+  }
+
+  handleTransientBroadcastDiscoveryError(error) {
+    this.broadcastDiscoveryRetryAttempt += 1;
+    const delay = this.broadcastDiscoveryIntervalMs > 0
+      ? this.getTransientRetryDelay(
+        this.broadcastDiscoveryRetryAttempt,
+        Math.max(5000, this.broadcastDiscoveryIntervalMs),
+        error?.retryAfterMs
+      )
+      : 0;
+
+    if (this.state !== 'waiting') {
+      this.setState('waiting', { message: 'YouTube broadcast discovery is temporarily unavailable.' });
+    }
+    if (delay > 0) this.scheduleBroadcastDiscovery(delay);
+
+    const now = Date.now();
+    if (this.broadcastDiscoveryRetryAttempt === 1 || now - this.lastBroadcastDiscoveryRetryLogAt >= 60000) {
+      this.lastBroadcastDiscoveryRetryLogAt = now;
+      const retryMessage = delay > 0
+        ? `Retrying in ${Math.ceil(delay / 1000)} seconds.`
+        : 'Automatic discovery is disabled; press Connect to retry.';
+      this.log(`YouTube broadcast discovery temporarily unavailable. ${retryMessage}`, {
+        endpoint: error?.endpoint || null,
+        status: Number(error?.status) || null,
+        reason: error?.reason || error?.code || null
+      }, { kind: 'warn' });
+    }
+  }
+
+  scheduleBroadcastDiscovery(delayOverride = null) {
+    const delayMs = Number.isFinite(delayOverride)
+      ? Math.max(1000, Math.ceil(delayOverride))
+      : this.broadcastDiscoveryIntervalMs;
     if (
-      this.broadcastDiscoveryIntervalMs <= 0 ||
+      delayMs <= 0 ||
       this.state !== 'waiting' ||
       !this.isTokenValid() ||
       !this.messenger.getSessionId()
@@ -839,10 +905,12 @@ export class YoutubePlugin extends BasePlugin {
       // Automatic discovery runs in the background. Keep the existing
       // waiting state so the manual Connect control and status label stay stable.
       void this.setupLiveChat();
-    }, this.broadcastDiscoveryIntervalMs);
+    }, delayMs);
   }
 
   waitForBroadcast() {
+    this.broadcastDiscoveryRetryAttempt = 0;
+    this.lastBroadcastDiscoveryRetryLogAt = 0;
     if (this.state !== 'waiting') {
       this.setState('waiting', { message: 'Waiting for an active YouTube broadcast.' });
     }
@@ -886,6 +954,8 @@ export class YoutubePlugin extends BasePlugin {
       }
       this.stopBroadcastDiscovery();
       this.broadcastWaitingLogged = false;
+      this.broadcastDiscoveryRetryAttempt = 0;
+      this.lastBroadcastDiscoveryRetryLogAt = 0;
       this.rememberLiveChatId(chatId, { source: chatSource, legacy: chatLegacy, silent: true });
       this.setState('connected');
       this.log('Connected to YouTube live chat.', { liveChatId: this.liveChatId });
@@ -896,6 +966,10 @@ export class YoutubePlugin extends BasePlugin {
       this.startSubscriberWatcher();
     } catch (err) {
       if (setupGeneration !== this.liveChatSetupGeneration) return;
+      if (this.isTransientApiError(err)) {
+        this.handleTransientBroadcastDiscoveryError(err);
+        return;
+      }
       this.reportError(err);
     } finally {
       if (setupGeneration === this.liveChatSetupGeneration) {
@@ -922,7 +996,7 @@ export class YoutubePlugin extends BasePlugin {
     if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (!videoRes.ok) {
       const errBody = await videoRes.json().catch(() => ({}));
-      throw this.createApiError(errBody, videoRes.status, 'videos');
+      throw this.createApiError(errBody, videoRes.status, 'videos', videoRes);
     }
 
     const videoData = await videoRes.json();
@@ -1062,7 +1136,7 @@ export class YoutubePlugin extends BasePlugin {
     if (setupGeneration !== this.liveChatSetupGeneration) return null;
     if (!broadcastRes.ok) {
       const errBody = await broadcastRes.json().catch(() => ({}));
-      throw this.createApiError(errBody, broadcastRes.status, 'liveBroadcasts');
+      throw this.createApiError(errBody, broadcastRes.status, 'liveBroadcasts', broadcastRes);
     }
     const broadcastData = await broadcastRes.json();
     if (setupGeneration !== this.liveChatSetupGeneration) return null;
@@ -1118,6 +1192,34 @@ export class YoutubePlugin extends BasePlugin {
       window.clearTimeout(this.pollTimer);
       this.pollTimer = null;
     }
+    this.pollRetryAttempt = 0;
+    this.lastPollRetryLogAt = 0;
+  }
+
+  schedulePollRetry(error, generation = this.pollGeneration) {
+    const isCurrentPoll = () => generation === this.pollGeneration && this.state === 'connected';
+    if (!isCurrentPoll()) return;
+
+    this.pollRetryAttempt += 1;
+    const delay = this.getTransientRetryDelay(
+      this.pollRetryAttempt,
+      Math.max(5000, this.pollInterval || 5000),
+      error?.retryAfterMs
+    );
+    const now = Date.now();
+    if (this.pollRetryAttempt === 1 || now - this.lastPollRetryLogAt >= 60000) {
+      this.lastPollRetryLogAt = now;
+      this.log(`YouTube chat polling temporarily unavailable. Retrying in ${Math.ceil(delay / 1000)} seconds.`, {
+        endpoint: error?.endpoint || 'liveChat.messages',
+        status: Number(error?.status) || null,
+        reason: error?.reason || error?.code || null
+      }, { kind: 'warn' });
+    }
+
+    this.pollTimer = window.setTimeout(async () => {
+      this.pollTimer = null;
+      if (isCurrentPoll()) await this.pollChat();
+    }, delay);
   }
 
   async pollChat() {
@@ -1131,6 +1233,10 @@ export class YoutubePlugin extends BasePlugin {
       if (!tokenReady || !isCurrentPoll()) return;
     } catch (error) {
       if (!isCurrentPoll()) return;
+      if (this.isTransientApiError(error)) {
+        this.schedulePollRetry(error, generation);
+        return;
+      }
       this.reportError(error);
       return;
     }
@@ -1169,13 +1275,15 @@ export class YoutubePlugin extends BasePlugin {
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
-        throw this.createApiError(err, res.status, 'liveChat.messages');
+        throw this.createApiError(err, res.status, 'liveChat.messages', res);
       }
 
       const data = await res.json();
       if (!isCurrentPoll()) {
         return;
       }
+      this.pollRetryAttempt = 0;
+      this.lastPollRetryLogAt = 0;
       this.nextPageToken = data.nextPageToken || null;
       this.pollInterval = data.pollingIntervalMillis ? Math.max(data.pollingIntervalMillis, 1200) : this.pollInterval;
 
@@ -1199,6 +1307,10 @@ export class YoutubePlugin extends BasePlugin {
       if (this.isLiveChatInactiveError(err) && this.beginLiveChatRecovery({ reason: err })) {
         return;
       }
+      if (this.isTransientApiError(err)) {
+        this.schedulePollRetry(err, generation);
+        return;
+      }
       this.reportError(err);
       return;
     }
@@ -1206,7 +1318,10 @@ export class YoutubePlugin extends BasePlugin {
     if (!isCurrentPoll()) {
       return;
     }
-    this.pollTimer = window.setTimeout(() => this.pollChat(), this.pollInterval);
+    this.pollTimer = window.setTimeout(() => {
+      this.pollTimer = null;
+      void this.pollChat();
+    }, this.pollInterval);
   }
 
   reportError(error) {
@@ -1216,7 +1331,16 @@ export class YoutubePlugin extends BasePlugin {
     super.reportError(error);
   }
 
-  createApiError(body, status, endpoint) {
+  getRetryAfterMs(response) {
+    const value = response?.headers?.get?.('Retry-After');
+    if (!value) return 0;
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+    const retryAt = Date.parse(value);
+    return Number.isFinite(retryAt) ? Math.max(0, retryAt - Date.now()) : 0;
+  }
+
+  createApiError(body, status, endpoint, response = null) {
     const errorInfo = body?.error || {};
     const firstError = Array.isArray(errorInfo.errors) ? errorInfo.errors[0] : null;
     const reason = firstError?.reason || errorInfo.status || '';
@@ -1235,6 +1359,7 @@ export class YoutubePlugin extends BasePlugin {
     error.status = status;
     error.reason = reason;
     error.endpoint = endpoint;
+    error.retryAfterMs = this.getRetryAfterMs(response);
     return error;
   }
 
@@ -1930,7 +2055,7 @@ export class YoutubePlugin extends BasePlugin {
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
-      const apiErr = this.createApiError(errBody, res.status, 'subscriptions');
+      const apiErr = this.createApiError(errBody, res.status, 'subscriptions', res);
       if (apiErr.status === 403 || apiErr.reason === 'subscriptionForbidden' || apiErr.reason === 'insufficientPermissions') {
         if (!this.subscriberErrorNotified) {
           this.subscriberErrorNotified = true;
