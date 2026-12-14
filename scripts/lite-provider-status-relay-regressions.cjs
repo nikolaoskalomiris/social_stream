@@ -75,6 +75,14 @@ const path = require('node:path');
     meta: { message: 'YouTube chat transport failed' }
   }]);
 
+  assert.equal(applyProviderRuntimeStatus(capturePlugin, payload, {
+    expectedSenderId: 'activity-dock-owner',
+    isOwner: false,
+    isActivityPopoutView: false
+  }), true, 'A repeated state snapshot is still accepted.');
+  assert.equal(transitions.length, 1,
+    'An unchanged snapshot must not emit duplicate status callbacks or activity rows.');
+
   const twitchPayload = createProviderRuntimeStatusPayload({
     senderId: 'activity-dock-owner',
     platform: 'twitch',
