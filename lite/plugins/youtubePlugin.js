@@ -1049,6 +1049,66 @@ export class YoutubePlugin extends BasePlugin {
     throw notFoundErr;
   }
 
+  async discoverActiveBroadcastForLiveChatId(liveChatId, setupGeneration = this.liveChatSetupGeneration) {
+    const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
+    if (!liveChatId || !isCurrent() || !this.isTokenValid()) return false;
+
+    try {
+      const params = new URLSearchParams({
+        part: 'snippet,contentDetails,status',
+        mine: 'true',
+        maxResults: '50'
+      });
+      const response = await fetch(
+        `https://www.googleapis.com/youtube/v3/liveBroadcasts?${params.toString()}`,
+        {
+          headers: {
+            Authorization: `Bearer ${this.token.accessToken}`,
+            Accept: 'application/json'
+          }
+        }
+      );
+      if (!isCurrent()) return false;
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        if (!isCurrent()) return false;
+        throw this.createApiError(errorBody, response.status, 'liveBroadcasts', response);
+      }
+
+      const data = await response.json();
+      if (!isCurrent() || !Array.isArray(data.items)) return false;
+      const active = data.items.find(item =>
+        item.snippet?.liveChatId === liveChatId &&
+        (item.status?.lifeCycleStatus === 'live' || item.status?.lifeCycleStatus === 'liveStarting')
+      );
+      if (!active) return false;
+
+      this.channelInfo = {
+        id: active.snippet?.channelId,
+        title: active.snippet?.channelTitle,
+        thumbnail: active.snippet?.thumbnails?.default?.url
+      };
+      storage.set(CHANNEL_KEY, this.channelInfo);
+      this.setActiveBroadcast({
+        title: active.snippet?.title,
+        videoId: active.id,
+        liveChatId: active.snippet?.liveChatId,
+        type: 'broadcast'
+      });
+      this.debugLog('Recovered active YouTube broadcast metadata for the stored live chat.', {
+        videoId: active.id
+      });
+      return true;
+    } catch (error) {
+      if (isCurrent()) {
+        this.debugLog('Could not recover video metadata for the stored live chat; continuing without native emote discovery.', {
+          error: error?.message || String(error)
+        });
+      }
+      return false;
+    }
+  }
+
   async resolveLiveChatId(setupGeneration = this.liveChatSetupGeneration) {
     const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
     const tokenReady = await this.ensureLocalAccessToken({ isCurrent });
@@ -1135,7 +1195,7 @@ export class YoutubePlugin extends BasePlugin {
             throw err;
           }
         }
-        this.setActiveBroadcast(null);
+        await this.discoverActiveBroadcastForLiveChatId(manualId, setupGeneration);
         return { id: manualId, source: 'auto' };
       }
     }
