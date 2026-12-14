@@ -22,7 +22,7 @@ assert.ok(app.includes("if (isActivityPopoutView && normalized.kind !== 'event')
   app.includes("action: 'activity-log'") &&
   app.includes("if (payload.action === 'activity-log')"),
   'SoR CHAT must relay system/connection diagnostics to Capture instead of rendering them');
-assert.ok(youtube.includes('async pollRecentSubscribers()') &&
+assert.ok(youtube.includes('async pollRecentSubscribers(') &&
   youtube.includes("this.publish(message, { note: 'New YouTube subscriber relayed' })") &&
   basePlugin.includes('this.onActivity({') &&
   app.includes('onActivity: addActivity') &&
