@@ -1052,6 +1052,7 @@ export class YoutubePlugin extends BasePlugin {
   async discoverActiveBroadcastForLiveChatId(liveChatId, setupGeneration = this.liveChatSetupGeneration) {
     const isCurrent = () => setupGeneration === this.liveChatSetupGeneration;
     if (!liveChatId || !isCurrent() || !this.isTokenValid()) return false;
+    this.setActiveBroadcast(null);
 
     try {
       const params = new URLSearchParams({
