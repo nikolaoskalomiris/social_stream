@@ -151,7 +151,69 @@ async function waitForServer(origin, child, output) {
     await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
     await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
 
-    console.log('SoR local chat relay: bidirectional Clear, Capture-to-CHAT delivery, session isolation and late subscription pass');
+    const publishCreatorResult = async message => {
+      const response = await capture.evaluate(async ({ session, message }) => {
+        return fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message })
+        });
+      }, { session, message });
+      if (!response.ok) throw new Error(`Creator result publish failed: HTTP ${response.status}`);
+    };
+
+    await publishCreatorResult({
+      type: 'sor-control',
+      action: 'send-result',
+      requestId: 'fixture-creator-send-success',
+      results: [
+        { platform: 'youtube', ok: true },
+        { platform: 'twitch', ok: true }
+      ],
+      timestamp: Date.now()
+    });
+    await capture.waitForFunction(() =>
+      Array.from(document.querySelectorAll('#activity-log .activity-status__message'))
+        .some(node => node.textContent.includes('YouTube: sent · Twitch: sent')));
+    await chat.waitForTimeout(100);
+    assert.ok((await capture.locator('#activity-log').textContent()).includes('YouTube: sent · Twitch: sent'),
+      'Successful creator delivery must appear as a bubble in SoR CAPTURE Activity');
+    assert.equal(await capture.locator('#activity-log .activity-status:not(.activity-status--error)').count(), 1,
+      'A successful creator delivery must use the neutral Activity status bubble');
+    assert.ok(!(await chat.locator('#activity-log').textContent()).includes('YouTube: sent · Twitch: sent'),
+      'Creator delivery outcomes must not appear in SoR CHAT Activity');
+    assert.equal((await chat.locator('#chat-composer-status').textContent()).trim(), '',
+      'Creator delivery summaries must not be shown in the SoR CHAT composer footer');
+
+    await chat.locator('#activity-clear').click();
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-status').length === 0);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
+    await publishCreatorResult({
+      type: 'sor-control',
+      action: 'send-result',
+      requestId: 'fixture-creator-send-failure',
+      results: [
+        { platform: 'youtube', ok: false, error: 'YouTube is not connected.' },
+        { platform: 'twitch', ok: false, error: 'Twitch is not connected.' }
+      ],
+      timestamp: Date.now()
+    });
+    await capture.waitForFunction(() =>
+      Array.from(document.querySelectorAll('#activity-log .activity-status--error .activity-status__message'))
+        .some(node => node.textContent.includes('YouTube: YouTube is not connected. · Twitch: Twitch is not connected.')));
+    assert.equal(await capture.locator('#activity-log .activity-status--error').count(), 1,
+      'Failed creator delivery must use the visible error Activity bubble');
+    assert.ok(!(await chat.locator('#activity-log').textContent()).includes('Twitch is not connected.'),
+      'Failed delivery details must remain out of SoR CHAT');
+
+    await capture.locator('#activity-clear').click();
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-status').length === 0);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    assert.equal(await chat.locator('#chat-composer-status').textContent(), '',
+      'Clearing Capture Activity must leave no delivery notification in the CHAT footer');
+
+    console.log('SoR local chat relay: bidirectional Clear, Capture-only creator result bubbles, session isolation and late subscription pass');
     await context.close();
   } finally {
     if (browser) await browser.close();

@@ -1016,7 +1016,7 @@ function normalizeActivityEntry(entry) {
   if (!debugEnabled && entryKind === 'debug') {
     return null;
   }
-  if (!debugEnabled && entryKind === 'status') {
+  if (!debugEnabled && entryKind === 'status' && entry.plugin !== 'creator-chat') {
     return null;
   }
 
@@ -1075,7 +1075,7 @@ function shouldDisplayEntry(entry) {
   if (entry.kind === 'error') {
     return true;
   }
-  return debugEnabled;
+  return debugEnabled || entry.plugin === 'creator-chat';
 }
 
 function renderActivity() {
@@ -1241,7 +1241,8 @@ function buildStatusNode(entry) {
 
   const meta = document.createElement('div');
   meta.className = 'activity-status__meta';
-  meta.textContent = `${formatTime(entry.timestamp)} · ${entry.plugin || 'system'}`;
+  const pluginLabel = entry.plugin === 'creator-chat' ? 'Creator chat' : (entry.plugin || 'system');
+  meta.textContent = `${formatTime(entry.timestamp)} · ${pluginLabel}`;
   row.appendChild(meta);
 
   const message = document.createElement('div');
@@ -2056,11 +2057,38 @@ function handleRelayControl(payload) {
     void executeCreatorMessageCommand({ ...payload, text, targets });
     return;
   }
-  if (payload.action === 'send-result' && isActivityPopoutView && pendingCreatorSendIds.has(payload.requestId)) {
-    pendingCreatorSendIds.delete(payload.requestId);
-    const results = Array.isArray(payload.results) ? payload.results : [];
-    const summary = results.map(result => `${result.platform === 'youtube' ? 'YouTube' : 'Twitch'}: ${result.ok ? 'sent' : (result.error || 'failed')}`).join(' · ');
-    setCreatorComposerStatus(summary || 'Message delivery returned no result.', results.length && results.every(result => result.ok) ? 'success' : 'error');
+  if (payload.action === 'send-result') {
+    const results = Array.isArray(payload.results)
+      ? payload.results.slice(0, 2).filter(result => result &&
+        (result.platform === 'youtube' || result.platform === 'twitch'))
+      : [];
+    const summary = results.map(result => {
+      const platform = result.platform === 'youtube' ? 'YouTube' : 'Twitch';
+      const error = String(result.error || 'failed').replace(/\\s+/g, ' ').trim().slice(0, 320) || 'failed';
+      return `${platform}: ${result.ok === true ? 'sent' : error}`;
+    }).join(' · ');
+    const allSucceeded = results.length > 0 && results.every(result => result.ok === true);
+    const timestampValue = Number(payload.timestamp);
+    const timestamp = Number.isFinite(timestampValue) && timestampValue > 0 ? timestampValue : Date.now();
+    const requestId = typeof payload.requestId === 'string'
+      ? payload.requestId.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 120)
+      : '';
+
+    if (!isActivityPopoutView && requestId) {
+      addActivity({
+        id: `creator-send-result-${requestId}`,
+        kind: allSucceeded ? 'status' : 'error',
+        plugin: 'creator-chat',
+        timestamp,
+        message: summary || 'Message delivery returned no result.'
+      }, { publishToLocalRelay: false });
+    }
+
+    if (isActivityPopoutView && pendingCreatorSendIds.has(payload.requestId)) {
+      pendingCreatorSendIds.delete(payload.requestId);
+      // The delivery outcome now lives in SoR CAPTURE Activity, not the CHAT footer.
+      setCreatorComposerStatus('', 'idle');
+    }
     return;
   }
 
