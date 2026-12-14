@@ -523,17 +523,26 @@ export class YoutubePlugin extends BasePlugin {
       return false;
     }
 
-    const reason = typeof error.reason === 'string' ? error.reason.toLowerCase() : '';
+    // The REST and Streaming APIs expose the same failure in different
+    // shapes: error.reason, error.code, or error.detail.error.errors[].reason.
+    const reasons = [
+      error.reason,
+      error.code,
+      error.detail?.error?.errors?.[0]?.reason,
+      error.detail?.error?.status
+    ].filter(value => typeof value === 'string').map(value => value.toLowerCase());
     const message = typeof error.message === 'string' ? error.message.toLowerCase() : '';
     const status = Number(error.status) || 0;
 
-    if (reason) {
-      if (reason.includes('livechatnotfound') || reason.includes('livechatended') || reason.includes('livechatinactive')) {
-        return true;
-      }
-      if (reason.includes('livechatnotavailable') || reason.includes('livechatunavailable')) {
-        return true;
-      }
+    if (reasons.some(reason =>
+      reason.includes('livechatnotfound') ||
+      reason.includes('livechatended') ||
+      reason.includes('livechatinactive') ||
+      reason.includes('livechatdisabled') ||
+      reason.includes('livechatnotavailable') ||
+      reason.includes('livechatunavailable')
+    )) {
+      return true;
     }
 
     if (message) {
@@ -545,11 +554,7 @@ export class YoutubePlugin extends BasePlugin {
       }
     }
 
-    if (status === 404) {
-      return true;
-    }
-
-    return false;
+    return status === 404;
   }
 
   async isLiveChatIdActive(chatId, setupGeneration = this.liveChatSetupGeneration) {
