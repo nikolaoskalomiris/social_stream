@@ -197,6 +197,47 @@ async function waitForServer(origin, child, output) {
     await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
     await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
 
+    const publishChatBurst = async prefix => {
+      const result = await chat.evaluate(async ({ session, prefix }) => {
+        const { LocalChatRelay } = await import('/lite/utils/localChatRelay.js');
+        const publisher = new LocalChatRelay();
+        publisher.setSessionId(session, { mode: 'publish' });
+        const messages = Array.from({ length: 40 }, (_, index) => ({
+          id: `${prefix}-${index}`,
+          type: 'youtube',
+          platform: 'youtube',
+          chatname: `Follower ${index}`,
+          chatmessage: 'followed',
+          event: 'followed',
+          timestamp: Date.now() + index
+        }));
+        const outcomes = await Promise.all(messages.map(message => publisher.publish(message)));
+        publisher.close();
+        return outcomes;
+      }, { session, prefix });
+      assert.equal(result.length, 40);
+      assert.ok(result.every(Boolean), 'The complete Chat-originated follower batch must publish');
+    };
+
+    await publishChatBurst('chat-origin-burst-a');
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 40);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 40);
+    assert.equal(await chat.locator('#chat-relay-status').getAttribute('data-state'), 'connected',
+      'The relay must remain connected while a large follower batch is displayed');
+
+    await chat.locator('#activity-clear').click();
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
+    await publishChatBurst('chat-origin-burst-b');
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 40);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 40);
+    await capture.locator('#activity-clear').click();
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
+    assert.deepEqual(pageErrors, [], 'Burst relay and Clear interactions must not raise browser runtime errors');
+
     const publishCreatorResult = async message => {
       const response = await capture.evaluate(async ({ session, message }) => {
         const result = await fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
@@ -263,7 +304,7 @@ async function waitForServer(origin, child, output) {
       'Clearing Capture Activity must leave no delivery notification in the CHAT footer');
 
     assert.deepEqual(pageErrors, [], 'Creator delivery result relays must not raise browser runtime errors');
-    console.log('SoR local chat relay: bidirectional Clear, Capture-only creator result bubbles, session isolation and late subscription pass');
+    console.log('SoR local chat relay: bidirectional Clear under burst load, Capture-only creator result bubbles, session isolation and late subscription pass');
     await context.close();
   } finally {
     if (browser) await browser.close();

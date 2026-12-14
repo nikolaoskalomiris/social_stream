@@ -117,6 +117,11 @@ export class YoutubePlugin extends BasePlugin {
     const cachedKeys = Array.isArray(cachedSubscribers?.keys) ? cachedSubscribers.keys.slice(0, SUBSCRIBER_CACHE_LIMIT) : [];
     this.seenSubscriberKeys = new Set(cachedKeys);
     this.lastSubscriberTimestamp = Number(cachedSubscribers?.timestamp) || 0;
+    // The first successful poll is a baseline snapshot, not a notification batch.
+    // Older cache records with keys are already initialized; new installs must seed.
+    this.subscriberBaselineInitialized =
+      cachedSubscribers?.baselineInitialized === true || cachedKeys.length > 0;
+    this.subscriberPollGeneration = 0;
     this.subscriberPollTimer = null;
     this.subscriberFeatureUnavailable = false;
     this.subscriberErrorNotified = false;
@@ -784,6 +789,7 @@ export class YoutubePlugin extends BasePlugin {
     this.stopSubscriberWatcher();
     this.seenSubscriberKeys.clear();
     this.lastSubscriberTimestamp = 0;
+    this.subscriberBaselineInitialized = false;
     this.subscriberFeatureUnavailable = false;
     this.subscriberErrorNotified = false;
     storage.remove(SUBSCRIBER_CACHE_KEY);
@@ -2015,11 +2021,12 @@ export class YoutubePlugin extends BasePlugin {
     if (this.state !== 'connected') {
       return;
     }
-    this.scheduleSubscriberPoll(0);
+    const generation = ++this.subscriberPollGeneration;
+    this.scheduleSubscriberPoll(0, generation);
   }
 
-  scheduleSubscriberPoll(delay = SUBSCRIBER_POLL_INTERVAL) {
-    if (this.subscriberFeatureUnavailable) {
+  scheduleSubscriberPoll(delay = SUBSCRIBER_POLL_INTERVAL, generation = this.subscriberPollGeneration) {
+    if (this.subscriberFeatureUnavailable || generation !== this.subscriberPollGeneration) {
       return;
     }
     if (this.subscriberPollTimer) {
@@ -2027,30 +2034,43 @@ export class YoutubePlugin extends BasePlugin {
     }
     this.subscriberPollTimer = window.setTimeout(async () => {
       this.subscriberPollTimer = null;
+      const isCurrentPoll = () =>
+        generation === this.subscriberPollGeneration &&
+        this.state === 'connected' &&
+        !this.subscriberFeatureUnavailable;
       try {
-        await this.pollRecentSubscribers();
+        await this.pollRecentSubscribers(generation);
       } catch (err) {
-        this.debugLog('YouTube subscriber poll failed', { error: err?.message || err });
+        if (isCurrentPoll()) {
+          this.debugLog('YouTube subscriber poll failed', { error: err?.message || err });
+        }
       }
-      if (this.state === 'connected' && !this.subscriberFeatureUnavailable) {
-        this.scheduleSubscriberPoll(SUBSCRIBER_POLL_INTERVAL);
+      if (isCurrentPoll()) {
+        this.scheduleSubscriberPoll(SUBSCRIBER_POLL_INTERVAL, generation);
       }
     }, Math.max(0, delay));
   }
 
   stopSubscriberWatcher() {
+    // Invalidate any request already in flight before a disconnect/reconnect.
+    this.subscriberPollGeneration += 1;
     if (this.subscriberPollTimer) {
       window.clearTimeout(this.subscriberPollTimer);
       this.subscriberPollTimer = null;
     }
   }
 
-  async pollRecentSubscribers() {
-    if (this.state !== 'connected') {
+  async pollRecentSubscribers(generation = this.subscriberPollGeneration) {
+    const isCurrentPoll = () =>
+      generation === this.subscriberPollGeneration &&
+      this.state === 'connected' &&
+      !this.subscriberFeatureUnavailable;
+    if (!isCurrentPoll()) {
       return;
     }
-    await this.ensureLocalAccessToken();
-    if (!this.isTokenValid()) {
+
+    await this.ensureLocalAccessToken({ isCurrent: isCurrentPoll });
+    if (!isCurrentPoll() || !this.isTokenValid()) {
       return;
     }
 
@@ -2068,6 +2088,7 @@ export class YoutubePlugin extends BasePlugin {
     const res = await fetch(`https://www.googleapis.com/youtube/v3/subscriptions?${params.toString()}`, {
       headers
     });
+    if (!isCurrentPoll()) return;
 
     if (res.status === 401) {
       throw new Error('YouTube authentication expired while checking subscribers.');
@@ -2075,6 +2096,7 @@ export class YoutubePlugin extends BasePlugin {
 
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
+      if (!isCurrentPoll()) return;
       const apiErr = this.createApiError(errBody, res.status, 'subscriptions', res);
       if (apiErr.status === 403 || apiErr.reason === 'subscriptionForbidden' || apiErr.reason === 'insufficientPermissions') {
         if (!this.subscriberErrorNotified) {
@@ -2089,7 +2111,12 @@ export class YoutubePlugin extends BasePlugin {
     }
 
     const data = await res.json();
+    if (!isCurrentPoll()) return;
     if (!Array.isArray(data.items) || data.items.length === 0) {
+      if (!this.subscriberBaselineInitialized) {
+        this.subscriberBaselineInitialized = true;
+        this.persistSubscriberCache();
+      }
       return;
     }
 
@@ -2115,34 +2142,48 @@ export class YoutubePlugin extends BasePlugin {
       }
     });
 
-    let cacheChanged = false;
-    if (batchKeys.length) {
-      const merged = [];
-      const pushUnique = (value) => {
-        if (!merged.includes(value)) {
-          merged.push(value);
-        }
-      };
-      batchKeys.forEach(pushUnique);
-      previousKeys.forEach(pushUnique);
-      const limited = merged.slice(0, SUBSCRIBER_CACHE_LIMIT);
-      if (limited.length !== previousKeys.length || limited.some((value, index) => value !== previousKeys[index])) {
-        cacheChanged = true;
-        this.seenSubscriberKeys = new Set(limited);
+    if (!this.subscriberBaselineInitialized) {
+      // myRecentSubscribers returns a snapshot, not a "new since last poll" feed.
+      // Seed the initial snapshot without replaying pre-existing followers.
+      this.seenSubscriberKeys = new Set(batchKeys.slice(0, SUBSCRIBER_CACHE_LIMIT));
+      this.lastSubscriberTimestamp = maxTimestamp || this.lastSubscriberTimestamp;
+      this.subscriberBaselineInitialized = true;
+      this.persistSubscriberCache();
+      this.debugLog('Established initial YouTube subscriber baseline.', {
+        subscriberCount: this.seenSubscriberKeys.size
+      });
+      return;
+    }
+
+    const merged = [];
+    const pushUnique = (value) => {
+      if (!merged.includes(value)) {
+        merged.push(value);
       }
+    };
+    batchKeys.forEach(pushUnique);
+    previousKeys.forEach(pushUnique);
+    const limited = merged.slice(0, SUBSCRIBER_CACHE_LIMIT);
+    const cacheChanged = limited.length !== previousKeys.length ||
+      limited.some((value, index) => value !== previousKeys[index]);
+    if (cacheChanged) {
+      this.seenSubscriberKeys = new Set(limited);
     }
 
     const timestampChanged = maxTimestamp > (this.lastSubscriberTimestamp || 0);
-    if ((cacheChanged || timestampChanged) && maxTimestamp) {
+    if (timestampChanged) {
       this.lastSubscriberTimestamp = maxTimestamp;
+    }
+    if (cacheChanged || timestampChanged) {
       this.persistSubscriberCache();
     }
 
-    if (!newEntries.length) {
+    if (!isCurrentPoll() || !newEntries.length) {
       return;
     }
 
     for (let index = newEntries.length - 1; index >= 0; index -= 1) {
+      if (!isCurrentPoll()) return;
       const message = this.buildSubscriberEventMessage(newEntries[index]);
       if (message) {
         this.publish(message, { note: 'New YouTube subscriber relayed' });
@@ -2154,7 +2195,8 @@ export class YoutubePlugin extends BasePlugin {
     const keys = Array.from(this.seenSubscriberKeys).slice(0, SUBSCRIBER_CACHE_LIMIT);
     storage.set(SUBSCRIBER_CACHE_KEY, {
       keys,
-      timestamp: this.lastSubscriberTimestamp || Date.now()
+      timestamp: this.lastSubscriberTimestamp || Date.now(),
+      baselineInitialized: this.subscriberBaselineInitialized === true
     });
   }
 

@@ -150,6 +150,75 @@ async function reservePort() {
         }, 403, 'liveChat.messages')
       );
 
+      localStorage.removeItem('ssn-lite::youtube.subscriberCache');
+      const subscribers = makePlugin();
+      subscribers.state = 'connected';
+      const publishedSubscribers = [];
+      subscribers.publish = message => publishedSubscribers.push(message);
+      const existingSubscribers = [
+        {
+          id: 'subscription-existing-1',
+          snippet: { publishedAt: '2026-12-10T10:00:00.000Z', title: 'Existing One' },
+          subscriberSnippet: { channelId: 'UC-existing-1', title: 'Existing One' }
+        },
+        {
+          id: 'subscription-existing-2',
+          snippet: { publishedAt: '2026-12-11T11:00:00.000Z', title: 'Existing Two' },
+          subscriberSnippet: { channelId: 'UC-existing-2', title: 'Existing Two' }
+        }
+      ];
+      window.fetch = async () => new Response(JSON.stringify({ items: existingSubscribers }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+      await subscribers.pollRecentSubscribers();
+      const subscriberBaseline = {
+        initialized: subscribers.subscriberBaselineInitialized,
+        cachedCount: subscribers.seenSubscriberKeys.size,
+        publishedCount: publishedSubscribers.length
+      };
+
+      const newSubscriber = {
+        id: 'subscription-new-3',
+        snippet: { publishedAt: '2026-12-14T16:00:00.000Z', title: 'New One' },
+        subscriberSnippet: { channelId: 'UC-new-3', title: 'New One' }
+      };
+      window.fetch = async () => new Response(JSON.stringify({ items: [...existingSubscribers, newSubscriber] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+      await subscribers.pollRecentSubscribers();
+      const subscriberIncrement = {
+        publishedNames: publishedSubscribers.map(message => message.chatname),
+        baselineInitialized: subscribers.subscriberBaselineInitialized
+      };
+
+      let resolveStaleSubscriberFetch;
+      window.fetch = () => new Promise(resolve => { resolveStaleSubscriberFetch = resolve; });
+      const stalePollGeneration = subscribers.subscriberPollGeneration;
+      const stalePoll = subscribers.pollRecentSubscribers(stalePollGeneration);
+      await Promise.resolve();
+      if (typeof resolveStaleSubscriberFetch !== 'function') {
+        await new Promise(resolve => window.setTimeout(resolve, 0));
+      }
+      assert.equal(typeof resolveStaleSubscriberFetch, 'function',
+        'The stale subscriber request must reach the fetch boundary before disconnect');
+      subscribers.stopSubscriberWatcher();
+      resolveStaleSubscriberFetch(new Response(JSON.stringify({ items: [{
+        id: 'subscription-too-late',
+        snippet: { publishedAt: '2026-12-14T16:01:00.000Z', title: 'Too Late' },
+        subscriberSnippet: { channelId: 'UC-too-late', title: 'Too Late' }
+      }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      }));
+      await stalePoll;
+      const staleSubscriberResult = {
+        publishedNames: publishedSubscribers.map(message => message.chatname),
+        generationInvalidated: stalePollGeneration !== subscribers.subscriberPollGeneration
+      };
+      window.fetch = originalFetch;
+
       return {
         discoveryStateAfterFirstFailure,
         discoveryStateAfterSecondFailure,
@@ -159,7 +228,10 @@ async function reservePort() {
         discoveryRetryAttemptAfterRecovery: discovery.broadcastDiscoveryRetryAttempt,
         pollSnapshot,
         rateLimitIsTransient,
-        quotaIsNotTransient
+        quotaIsNotTransient,
+        subscriberBaseline,
+        subscriberIncrement,
+        staleSubscriberResult
       };
     });
 
@@ -195,9 +267,22 @@ async function reservePort() {
       'YouTube rateLimitExceeded errors must be retried');
     assert.equal(result.quotaIsNotTransient, false,
       'Daily quota exhaustion must not enter the transient retry loop');
+    assert.deepEqual(result.subscriberBaseline, {
+      initialized: true,
+      cachedCount: 2,
+      publishedCount: 0
+    }, 'The first recent-subscriber response must seed a baseline without replaying existing followers');
+    assert.deepEqual(result.subscriberIncrement, {
+      publishedNames: ['New One'],
+      baselineInitialized: true
+    }, 'Only subscribers absent from the baseline may produce follower events');
+    assert.deepEqual(result.staleSubscriberResult, {
+      publishedNames: ['New One'],
+      generationInvalidated: true
+    }, 'A subscriber response completed after disconnect must not publish a follower event');
     assert.deepEqual(pageErrors, [], 'YouTube retry fixture must not raise browser runtime errors');
 
-    console.log('Lite YouTube retries: transient discovery and chat polling recover with bounded backoff; normal poll cadence is preserved');
+    console.log('Lite YouTube: transient retries, subscriber baseline, stale poll cancellation and normal poll cadence pass');
   } finally {
     if (browser) await browser.close();
     await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));

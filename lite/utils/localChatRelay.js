@@ -14,6 +14,8 @@ export class LocalChatRelay {
     this.source = null;
     this.enabled = isLocalRelayOrigin();
     this.closed = false;
+    this.publishQueue = Promise.resolve();
+    this.lastPublishedAt = 0;
   }
 
   setSessionId(sessionId, { mode = 'off' } = {}) {
@@ -60,9 +62,11 @@ export class LocalChatRelay {
     if (!this.enabled || !['publish', 'duplex'].includes(this.mode) || !this.sessionId || !message ||
         typeof message !== 'object' || Array.isArray(message) || this.closed) return Promise.resolve(false);
 
+    const publishedAt = Math.max(Date.now(), this.lastPublishedAt + 1);
+    this.lastPublishedAt = publishedAt;
     let body;
     try {
-      body = JSON.stringify({ message });
+      body = JSON.stringify({ message, publishedAt });
     } catch (error) {
       console.warn('[SoR Capture] Could not serialize a chat relay message.', error);
       return Promise.resolve(false);
@@ -74,18 +78,23 @@ export class LocalChatRelay {
 
     const endpoint = new URL('/api/chat-relay/publish', window.location.href);
     endpoint.searchParams.set('session', this.sessionId);
-    return fetch(endpoint.toString(), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      credentials: 'same-origin',
-      body
-    }).then(response => {
-      if (!response.ok) throw new Error(`Local chat relay returned HTTP ${response.status}.`);
-      return true;
-    }).catch(error => {
-      console.warn('[SoR Capture] Local chat relay publish failed.', error);
-      return false;
+    const publishTask = this.publishQueue.then(async () => {
+      try {
+        const response = await fetch(endpoint.toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
+          body
+        });
+        if (!response.ok) throw new Error(`Local chat relay returned HTTP ${response.status}.`);
+        return true;
+      } catch (error) {
+        console.warn('[SoR Capture] Local chat relay publish failed.', error);
+        return false;
+      }
     });
+    this.publishQueue = publishTask.then(() => undefined, () => undefined);
+    return publishTask;
   }
 
   closeSource() {

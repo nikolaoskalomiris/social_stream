@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
-const BUILD_ID = 'sor-20261214-youtube-twitch-render-4';
+const BUILD_ID = 'sor-20261214-relay-reliability-5';
 
 function isKickRequest(requestUrl) {
   let parsed;

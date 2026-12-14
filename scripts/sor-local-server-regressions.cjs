@@ -267,6 +267,71 @@ globalThis.fetch = async (input, init = {}) => {
     assert.deepEqual(await replayStream.nextMessage(), relayMessage,
       'A CHAT dock that subscribes after Capture publishes must receive recent session history');
 
+    const clearPublishedAt = Date.now() + 1000;
+    const clearMessage = {
+      type: 'sor-control',
+      action: 'clear',
+      id: 'relay-regression-clear',
+      timestamp: Date.now()
+    };
+    const clearResponse = await fetch(
+      `${origin}/api/chat-relay/publish?session=${encodeURIComponent(relaySession)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: clearMessage, publishedAt: clearPublishedAt })
+      }
+    );
+    assert.equal(clearResponse.status, 202);
+    await clearResponse.json();
+    assert.deepEqual(await captureStream.nextMessage(), clearMessage,
+      'Clear must be broadcast to each dock in the relay session');
+
+    const delayedFollower = {
+      ...relayMessage,
+      id: 'relay-regression-delayed-follower',
+      chatname: 'Delayed follower',
+      timestamp: Date.now()
+    };
+    const delayedResponse = await fetch(
+      `${origin}/api/chat-relay/publish?session=${encodeURIComponent(relaySession)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: delayedFollower, publishedAt: clearPublishedAt - 10 })
+      }
+    );
+    assert.equal(delayedResponse.status, 202);
+    assert.deepEqual(await delayedResponse.json(), {
+      published: true,
+      ignored: true,
+      reason: 'cleared',
+      clearPublishedAt
+    }, 'An event initiated before Clear must be ignored when its request arrives late');
+    await assert.rejects(
+      captureStream.nextMessage(100),
+      /Timed out waiting for a local chat relay event/,
+      'A delayed pre-Clear follower must not repopulate either dock'
+    );
+
+    const freshMessage = {
+      ...relayMessage,
+      id: 'relay-regression-after-clear',
+      chatname: 'Fresh after Clear',
+      timestamp: Date.now()
+    };
+    const freshResponse = await fetch(
+      `${origin}/api/chat-relay/publish?session=${encodeURIComponent(relaySession)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: freshMessage, publishedAt: clearPublishedAt + 10 })
+      }
+    );
+    assert.equal(freshResponse.status, 202);
+    assert.deepEqual(await captureStream.nextMessage(), freshMessage,
+      'A fresh post-Clear event must continue to reach both docks');
+
     const invalidRelaySession = await fetch(`${origin}/api/chat-relay/publish`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

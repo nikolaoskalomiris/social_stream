@@ -285,7 +285,13 @@ function getChatRelayRoom(sessionId) {
     }
     chatRelayRooms.delete(evictable[0]);
   }
-  room = { subscribers: new Set(), events: [], nextEventId: 1, lastActivity: Date.now() };
+  room = {
+    subscribers: new Set(),
+    events: [],
+    nextEventId: 1,
+    lastActivity: Date.now(),
+    lastClearPublishedAt: 0
+  };
   chatRelayRooms.set(sessionId, room);
   return room;
 }
@@ -364,7 +370,33 @@ async function handleChatRelayPublish(req, res, url) {
     return;
   }
 
+  const publishedAtValue = Number(body?.publishedAt);
+  const publishedAt = Number.isFinite(publishedAtValue) && publishedAtValue > 0
+    ? publishedAtValue
+    : Date.now();
+  const action = message.type === 'sor-control' ? message.action : null;
   const room = getChatRelayRoom(sessionId);
+
+  if (action === 'clear') {
+    room.lastClearPublishedAt = Math.max(room.lastClearPublishedAt || 0, publishedAt);
+  } else {
+    // Drop activity initiated before Clear even when its HTTP request finishes
+    // afterwards. Do not compare provider timestamps: YouTube follower snapshots
+    // intentionally retain the original subscription date.
+    const isActivity = message.type !== 'sor-control' ||
+      action === 'activity-log' || action === 'send-result';
+    if (isActivity && publishedAt <= (room.lastClearPublishedAt || 0)) {
+      room.lastActivity = Date.now();
+      sendJson(res, 202, {
+        published: true,
+        ignored: true,
+        reason: 'cleared',
+        clearPublishedAt: room.lastClearPublishedAt
+      });
+      return;
+    }
+  }
+
   const event = { id: room.nextEventId++, message };
   room.events.push(event);
   if (room.events.length > CHAT_RELAY_HISTORY_LIMIT) {

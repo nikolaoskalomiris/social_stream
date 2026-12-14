@@ -1728,7 +1728,18 @@ body.activity-popout #activity {
   min-height: 0;
   overflow: hidden;
 }
-body.activity-popout #activity .card__header { position: relative; flex: 0 0 auto; }
+body.activity-popout #activity .card__header {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+  flex: 0 0 auto;
+  pointer-events: auto;
+}
+body.activity-popout #activity-clear {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+}
 body.activity-popout #activity-heading { display: none; }
 body.activity-popout .chat-relay-status { margin-left: 0; }
 body.activity-popout .activity__controls { margin-left: auto; }
