@@ -207,6 +207,8 @@ async function waitForServer(origin, child, output) {
       'Failed creator delivery must use the visible error Activity bubble');
     assert.ok(!(await chat.locator('#activity-log').textContent()).includes('Twitch is not connected.'),
       'Failed delivery details must remain out of SoR CHAT');
+    assert.equal((await chat.locator('#chat-composer-status').textContent()).trim(), '',
+      'Failed delivery summaries must not be shown in the SoR CHAT composer footer');
 
     await capture.locator('#activity-clear').click();
     await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-status').length === 0);
@@ -214,6 +216,7 @@ async function waitForServer(origin, child, output) {
     assert.equal(await chat.locator('#chat-composer-status').textContent(), '',
       'Clearing Capture Activity must leave no delivery notification in the CHAT footer');
 
+    assert.deepEqual(pageErrors, [], 'Creator delivery result relays must not raise browser runtime errors');
     console.log('SoR local chat relay: bidirectional Clear, Capture-only creator result bubbles, session isolation and late subscription pass');
     await context.close();
   } finally {
