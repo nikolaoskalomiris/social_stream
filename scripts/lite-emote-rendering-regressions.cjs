@@ -55,6 +55,26 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       const youtubeCachedContainer = document.createElement('div');
       youtubeCachedContainer.innerHTML = youtubeRenderedFromCache;
 
+      const failedYoutubeManager = new EmoteManager();
+      failedYoutubeManager.fetchChannelEmotes = async () => ({});
+      let failedYoutubeFetches = 0;
+      failedYoutubeManager.fetchYouTubeNativeEmotes = async () => {
+        failedYoutubeFetches += 1;
+        throw new Error('fixture metadata unavailable');
+      };
+      const originalConsoleWarn = console.warn;
+      console.warn = () => {};
+      try {
+        await failedYoutubeManager.render(':future-emote-unavailable:', {
+          platform: 'youtube', videoId: 'dQw4w9WgXcQ'
+        });
+        await failedYoutubeManager.render(':future-emote-unavailable:', {
+          platform: 'youtube', videoId: 'dQw4w9WgXcQ'
+        });
+      } finally {
+        console.warn = originalConsoleWarn;
+      }
+
       const twitchPlugin = new TwitchPlugin({
         messenger: { getSessionId: () => 'twitch-emote-fixture', send: () => {} },
         emotes: { render: async value => value }
@@ -96,6 +116,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
         youtubeCachedEmoteCount: youtubeCachedContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeDynamicFetches,
+        failedYoutubeFetches,
         youtubeUnknownTextPreserved: youtubeContainer.textContent.includes(':not-a-youtube-emote:'),
         twitchGifChatmessage: twitchPublished[0]?.chatmessage,
         twitchOrdinaryFallback: twitchPublished[1]?.chatmessage,
@@ -124,6 +145,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.youtubeCachedEmoteCount, 1);
     assert.deepEqual(results.youtubeDynamicFetches, ['dQw4w9WgXcQ'],
       'Native YouTube emote metadata must be cached per active video');
+    assert.equal(results.failedYoutubeFetches, 1,
+      'A failed metadata lookup must be cooled down instead of retrying for every chat message');
     assert.equal(results.youtubeUnknownTextPreserved, true,
       'Unknown YouTube colon tokens must remain readable text');
     assert.equal(results.twitchGifChatmessage, '',
