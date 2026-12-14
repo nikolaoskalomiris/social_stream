@@ -822,7 +822,11 @@ export class YoutubePlugin extends BasePlugin {
     const endpoint = String(error?.endpoint || fallbackEndpoint || 'YouTube API');
     const status = Number(error?.status) || 0;
     const reason = String(error?.reason || error?.code || '').trim();
-    const message = String(error?.message || '').replace(/\\s+/g, ' ').trim().slice(0, 160);
+    const message = String(error?.message || '')
+      .replaceAll('\r', ' ')
+      .replaceAll('\n', ' ')
+      .replaceAll('\t', ' ')
+      .split(' ').filter(Boolean).join(' ').slice(0, 160);
     return [
       endpoint,
       status ? `HTTP ${status}` : null,
