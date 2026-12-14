@@ -370,7 +370,7 @@ export class TwitchPlugin extends BasePlugin {
   }
 
   async sendChatMessage(messageText) {
-    const text = String(messageText || '').trim();
+    const text = String(messageText || '').replace(/\s*\r?\n\s*/g, ' ').trim();
     if (!text) throw new Error('Twitch message cannot be empty.');
     if (this.state !== 'connected' || !this.chatClient) throw new Error('Twitch chat is not connected.');
     const tokenReady = await this.ensureLocalAccessToken();

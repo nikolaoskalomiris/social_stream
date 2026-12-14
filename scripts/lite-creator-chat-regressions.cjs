@@ -16,6 +16,9 @@ assert.ok(server.includes('https://www.googleapis.com/auth/youtube.force-ssl'),
 assert.ok(server.includes("if (message.action === 'clear') return true;") &&
   server.includes("['send-message', 'send-result', 'auth-updated', 'provider-signout'].includes(message.action)"),
   'The relay must replay Clear state but suppress stale creator commands on a brand-new dock load');
+assert.ok(youtube.includes("replace(/\\s*\\r?\\n\\s*/g, ' ')") &&
+  twitch.includes("replace(/\\s*\\r?\\n\\s*/g, ' ')"),
+  'Both provider adapters must flatten multiline drafts into a single chat message');
 assert.ok(youtube.includes('youtube.googleapis.com/youtube/v3/liveChat/messages?part=snippet') &&
   youtube.includes("type: 'textMessageEvent'") &&
   youtube.includes('textMessageDetails: { messageText: text }'),

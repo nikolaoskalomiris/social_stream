@@ -738,7 +738,7 @@ export class YoutubePlugin extends BasePlugin {
   }
 
   async sendChatMessage(messageText) {
-    const text = String(messageText || '').trim();
+    const text = String(messageText || '').replace(/\s*\r?\n\s*/g, ' ').trim();
     if (!text) throw new Error('YouTube message cannot be empty.');
     if (this.state !== 'connected' || !this.liveChatId) throw new Error('YouTube live chat is not connected.');
 
