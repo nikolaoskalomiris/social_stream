@@ -95,7 +95,14 @@ async function waitForServer(origin, child, output) {
     await capture.locator('#session-test').click();
 
     await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
-    assert.equal(await chat.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await chat.locator('#activity-heading').isVisible(), false,
+      'The old SoR CHAT banner must be hidden in the relay dock');
+    assert.equal(await chat.locator('#chat-relay-status').isVisible(), true,
+      'The local relay status replaces the old CHAT banner');
+    assert.equal(await chat.locator('#chat-composer').isVisible(), true,
+      'The creator message composer must be visible in the relay dock');
+    assert.equal(await chat.locator('.activity-empty').count(), 0,
+      'The centered waiting placeholder must not appear in SoR CHAT');
     assert.equal(await chat.locator('#activity-log .activity-item').count(), 1);
     assert.ok((await chat.locator('#activity-log .activity-item__name').textContent()).trim(),
       'The relayed chat item must retain its author name');
