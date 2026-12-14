@@ -75,6 +75,10 @@ export class YoutubePlugin extends BasePlugin {
     this.broadcastDiscoveryTimer = null;
     this.broadcastDiscoveryInFlight = false;
     this.liveChatSetupGeneration = 0;
+    // Keep the previous chat ID blocked during offline recovery retries. The
+    // same ID becomes valid again when the stream resumes; a new broadcast
+    // may instead supply a different chat ID.
+    this.unavailableLiveChatId = '';
     this.broadcastWaitingLogged = false;
     this.broadcastDiscoveryRetryAttempt = 0;
     this.lastBroadcastDiscoveryRetryLogAt = 0;
@@ -466,6 +470,7 @@ export class YoutubePlugin extends BasePlugin {
       source: this.chatIdSource,
       legacyManual: this.chatIdIsLegacyManual
     };
+    this.unavailableLiveChatId = previousChatState.id || '';
 
     if (canRecoverManual) {
       this.skipStoredManualOnce = true;
@@ -571,7 +576,11 @@ export class YoutubePlugin extends BasePlugin {
     const res = await fetch(`https://www.googleapis.com/youtube/v3/liveChat/messages?${params.toString()}`, { headers });
     if (!isCurrent()) return false;
     if (res.ok) {
-      return true;
+      // A successful HTTP response can still describe a livestream that is
+      // temporarily offline. Do not treat that as a reconnectable chat yet.
+      const statusData = await res.json().catch(() => ({}));
+      if (!isCurrent()) return false;
+      return !statusData?.offlineAt;
     }
 
     const errBody = await res.json().catch(() => ({}));
@@ -599,6 +608,7 @@ export class YoutubePlugin extends BasePlugin {
   disable() {
     this.liveChatSetupGeneration += 1;
     this.broadcastDiscoveryInFlight = false;
+    this.unavailableLiveChatId = '';
     this.stopBroadcastDiscovery();
     this.broadcastWaitingLogged = false;
     this.stopListening();
@@ -973,10 +983,27 @@ export class YoutubePlugin extends BasePlugin {
       const chatLegacy = typeof resolvedChat === 'object' && resolvedChat !== null && Object.prototype.hasOwnProperty.call(resolvedChat, 'legacy')
         ? Boolean(resolvedChat.legacy)
         : false;
-      if (!chatId || chatId === unavailableChatId) {
+      if (!chatId) {
         this.waitForBroadcast();
         return;
       }
+
+      const blockedChatId = unavailableChatId || this.unavailableLiveChatId;
+      if (blockedChatId && chatId === blockedChatId) {
+        const chatIsOnline = await this.isLiveChatIdActive(chatId, setupGeneration);
+        if (setupGeneration !== this.liveChatSetupGeneration) return;
+        if (!chatIsOnline) {
+          this.log('The previous YouTube live chat is still offline. Waiting for it to resume or for a new broadcast.', {
+            liveChatId: chatId
+          });
+          this.waitForBroadcast();
+          return;
+        }
+      }
+      // A different chat ID is a new broadcast. The old ID is also cleared
+      // after the same chat becomes online again.
+      this.unavailableLiveChatId = '';
+
       this.stopBroadcastDiscovery();
       this.broadcastWaitingLogged = false;
       this.broadcastDiscoveryRetryAttempt = 0;
@@ -1232,7 +1259,15 @@ export class YoutubePlugin extends BasePlugin {
         item.status?.lifeCycleStatus === 'liveStarting'
       );
       if (activeItems.length) {
-        const live = activeItems.find(item => item.snippet?.liveChatId) || activeItems[0];
+        // More than one broadcast can be returned during a Studio restart.
+        // Prefer the newest live broadcast instead of trusting API array order.
+        const live = activeItems
+          .filter(item => item.snippet?.liveChatId)
+          .sort((left, right) => {
+            const leftStart = Date.parse(left.snippet?.actualStartTime || left.snippet?.scheduledStartTime || '') || 0;
+            const rightStart = Date.parse(right.snippet?.actualStartTime || right.snippet?.scheduledStartTime || '') || 0;
+            return rightStart - leftStart;
+          })[0] || activeItems[0];
         this.channelInfo = {
           id: live?.snippet?.channelId,
           title: live?.snippet?.channelTitle,
@@ -1386,6 +1421,15 @@ export class YoutubePlugin extends BasePlugin {
             })
           )
         );
+      }
+
+      if (data.offlineAt) {
+        const offlineError = new Error(`The YouTube livestream went offline at ${data.offlineAt}.`);
+        offlineError.reason = 'liveStreamOffline';
+        offlineError.offlineAt = data.offlineAt;
+        if (this.beginLiveChatRecovery({ reason: offlineError })) {
+          return;
+        }
       }
     } catch (err) {
       if (!isCurrentPoll()) {
