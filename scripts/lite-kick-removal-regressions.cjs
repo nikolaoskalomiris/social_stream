@@ -50,8 +50,11 @@ assert.equal(isKickRequest('https://example.test/chat?provider=kick'), true);
     const pageErrors = [];
     await context.addInitScript(() => {
       // Old profiles may retain these values from before Kick was removed.
-      localStorage.setItem('ssn-lite::kick.channel', JSON.stringify('legacy-channel'));
-      localStorage.setItem('ssn-lite::obs.kickAutoConnect', JSON.stringify(true));
+      // Apply the fixture only to each top-level Lite page: context init scripts
+      // also run inside the cross-origin VDO.Ninja iframe used by dock mode.
+      if (window !== window.top) return;
+      window.localStorage.setItem('ssn-lite::kick.channel', JSON.stringify('legacy-channel'));
+      window.localStorage.setItem('ssn-lite::obs.kickAutoConnect', JSON.stringify(true));
     });
     await context.route('**/*', route => {
       const requestUrl = route.request().url();
