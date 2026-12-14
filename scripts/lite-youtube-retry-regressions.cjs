@@ -125,7 +125,8 @@ async function reservePort() {
           stateAfterFailure: poll.state,
           retryAttemptAfterFailure: poll.pollRetryAttempt,
           retryDelay: scheduled[0]?.delay || 0,
-          retryLogCount: activity.filter(entry => /chat polling temporarily unavailable/i.test(entry.message || '')).length
+          retryLogCount: activity.filter(entry => /chat polling temporarily unavailable/i.test(entry.message || '')).length,
+          retryMessage: activity.find(entry => /chat polling temporarily unavailable/i.test(entry.message || ''))?.message || ''
         };
         if (scheduled[0]) await scheduled[0].callback();
         pollSnapshot.stateAfterSuccess = poll.state;
@@ -181,6 +182,10 @@ async function reservePort() {
       'A transient poll failure must retry with bounded delay and respect the larger Retry-After value');
     assert.equal(result.pollSnapshot.retryLogCount, 1,
       'A transient poll failure must create one concise diagnostic, not an Error state');
+    assert.match(result.pollSnapshot.retryMessage, /HTTP 503/,
+      'The Capture warning must expose the actual HTTP status');
+    assert.match(result.pollSnapshot.retryMessage, /backendError/,
+      'The Capture warning must expose the Google API error reason');
     assert.equal(result.pollSnapshot.stateAfterSuccess, 'connected');
     assert.equal(result.pollSnapshot.retryAttemptAfterSuccess, 0);
     assert.equal(result.pollSnapshot.normalPollDelay, 8000,

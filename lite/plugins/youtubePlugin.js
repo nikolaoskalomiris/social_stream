@@ -818,6 +818,18 @@ export class YoutubePlugin extends BasePlugin {
     }
   }
 
+  formatTransientErrorContext(error, fallbackEndpoint) {
+    const endpoint = String(error?.endpoint || fallbackEndpoint || 'YouTube API');
+    const status = Number(error?.status) || 0;
+    const reason = String(error?.reason || error?.code || '').trim();
+    const message = String(error?.message || '').replace(/\\s+/g, ' ').trim().slice(0, 160);
+    return [
+      endpoint,
+      status ? `HTTP ${status}` : null,
+      reason || (message || null)
+    ].filter(Boolean).join(' · ');
+  }
+
   isTransientApiError(error) {
     if (!error) return false;
     const status = Number(error.status) || 0;
@@ -871,7 +883,8 @@ export class YoutubePlugin extends BasePlugin {
       const retryMessage = delay > 0
         ? `Retrying in ${Math.ceil(delay / 1000)} seconds.`
         : 'Automatic discovery is disabled; press Connect to retry.';
-      this.log(`YouTube broadcast discovery temporarily unavailable. ${retryMessage}`, {
+      const errorContext = this.formatTransientErrorContext(error, 'liveBroadcasts');
+      this.log(`YouTube broadcast discovery temporarily unavailable (${errorContext}). ${retryMessage}`, {
         endpoint: error?.endpoint || null,
         status: Number(error?.status) || null,
         reason: error?.reason || error?.code || null
@@ -1211,7 +1224,8 @@ export class YoutubePlugin extends BasePlugin {
     const now = Date.now();
     if (this.pollRetryAttempt === 1 || now - this.lastPollRetryLogAt >= 60000) {
       this.lastPollRetryLogAt = now;
-      this.log(`YouTube chat polling temporarily unavailable. Retrying in ${Math.ceil(delay / 1000)} seconds.`, {
+      const errorContext = this.formatTransientErrorContext(error, 'liveChat.messages');
+      this.log(`YouTube chat polling temporarily unavailable (${errorContext}). Retrying in ${Math.ceil(delay / 1000)} seconds.`, {
         endpoint: error?.endpoint || 'liveChat.messages',
         status: Number(error?.status) || null,
         reason: error?.reason || error?.code || null
