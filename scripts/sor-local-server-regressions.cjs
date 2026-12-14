@@ -320,8 +320,11 @@ globalThis.fetch = async (input, init = {}) => {
     assert.equal(authorizationUrl.origin, 'https://accounts.google.com');
     assert.deepEqual(
       authorizationUrl.searchParams.get('scope').split(/\s+/).filter(Boolean),
-      ['https://www.googleapis.com/auth/youtube.readonly'],
-      'The local dock should request only the read-only YouTube scope used by its API calls'
+      [
+        'https://www.googleapis.com/auth/youtube.readonly',
+        'https://www.googleapis.com/auth/youtube.force-ssl'
+      ],
+      'The local dock must request read access and creator live-chat send permission'
     );
     assert.equal(authorizationUrl.searchParams.get('redirect_uri'), `${origin}/api/youtube/callback`);
     assert.equal(authorizationUrl.searchParams.get('access_type'), 'offline');

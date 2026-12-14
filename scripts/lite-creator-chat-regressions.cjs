@@ -28,5 +28,10 @@ assert.ok(app.includes("action: 'send-message'") &&
   app.includes("action: 'send-result'") &&
   app.includes('processedCreatorSendIds'),
   'Creator commands must be relayed, deduplicated and report per-provider results');
+assert.ok(app.includes('function claimProviderRuntimeLease()') &&
+  app.includes('providerRuntimeLeaseHeartbeatMs') &&
+  app.includes("if (!isActivityPopoutView) {\n    mountAllPlugins();") &&
+  app.includes('restoreLocalAuth'),
+  'SoR CHAT must be able to own the hidden provider runtime and auto-connect without mounting Capture controls');
 
 console.log('Lite creator chat: YouTube/Twitch send permissions, provider send adapters and relay commands pass');

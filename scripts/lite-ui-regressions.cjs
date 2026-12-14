@@ -586,9 +586,14 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ssn-lite::session.currentId'))), 'private-chat-fixture-session',
       'The explicit SoR CHAT URL session must override stale dock-local storage');
     assert.equal(await page.locator('#activity-heading').isVisible(), false);
+    assert.equal(await page.locator('#chat-relay-status').isVisible(), true);
     assert.equal(await page.locator('#chat-composer').isVisible(), true);
     assert.equal(await page.locator('#chat-send-youtube').isChecked(), true);
     assert.equal(await page.locator('#chat-send-twitch').isChecked(), true);
+    assert.equal(await page.locator('.activity-empty').count(), 0,
+      'SoR CHAT must not show the centered waiting placeholder');
+    assert.equal(await page.locator('.activity-status__message').filter({ hasText: 'Session set to' }).count(), 0,
+      'Opening SoR CHAT must not create a session-ID system bubble');
     assert.equal(await page.title(), 'SoR CHAT — State Of Reason');
     assert.ok((await page.locator('#activity-log').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
     assert.equal(await page.locator('#session').isVisible(), false);
@@ -619,7 +624,9 @@ const MOCK_RELAY_HTML = `<!doctype html>
     await Promise.all([waitForRelayReady(relayCapture), waitForRelayReady(relayChat), waitForRelayReady(relayOtherSession)]);
     assert.equal(await relayCapture.locator('#session-test').isVisible(), true);
     assert.equal(await relayChat.locator('#activity-heading').isVisible(), false);
+    assert.equal(await relayChat.locator('#chat-relay-status').isVisible(), true);
     assert.equal(await relayChat.locator('#chat-composer').isVisible(), true);
+    assert.equal(await relayChat.locator('.activity-empty').count(), 0);
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 

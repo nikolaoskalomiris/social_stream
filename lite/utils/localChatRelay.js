@@ -19,7 +19,7 @@ export class LocalChatRelay {
   setSessionId(sessionId, { mode = 'off' } = {}) {
     const nextSession = String(sessionId || '').trim();
     const nextMode = mode === 'receive' || mode === 'publish' || mode === 'duplex' ? mode : 'off';
-    if (nextSession === this.sessionId && nextMode === this.mode && (nextMode !== 'receive' || this.source)) return;
+    if (nextSession === this.sessionId && nextMode === this.mode && (!['receive', 'duplex'].includes(nextMode) || this.source)) return;
 
     this.closeSource();
     this.sessionId = nextSession;
