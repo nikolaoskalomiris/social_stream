@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
+const { parseYouTubeLiveChatEmotes } = require('./youtube-live-chat-emotes.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const HOST = process.env.SOR_HOST || '127.0.0.1';
@@ -37,6 +38,9 @@ const TWITCH_SCOPES = [
 ];
 const pendingAuthorizations = new Map();
 const chatRelayRooms = new Map();
+const youtubeEmoteMetadataCache = new Map();
+const YOUTUBE_EMOTE_CACHE_TTL_MS = 15 * 60 * 1000;
+const YOUTUBE_EMOTE_CACHE_MAX = 32;
 const CHAT_RELAY_HISTORY_LIMIT = 100;
 const CHAT_RELAY_MAX_PAYLOAD_BYTES = 128 * 1024;
 const CHAT_RELAY_MAX_ROOMS = 64;
@@ -233,6 +237,59 @@ async function getFreshToken({ forceRefresh = false } = {}) {
   };
   saveTokenFile(saved);
   return saved;
+}
+
+async function fetchYouTubeLiveChatEmotes(videoId) {
+  const cached = youtubeEmoteMetadataCache.get(videoId);
+  if (cached && Date.now() - cached.timestamp < YOUTUBE_EMOTE_CACHE_TTL_MS) {
+    return cached.emotes;
+  }
+
+  const pageUrl = new URL('https://www.youtube.com/live_chat');
+  pageUrl.searchParams.set('is_popout', '1');
+  pageUrl.searchParams.set('v', videoId);
+
+  const headers = {
+    Accept: 'text/html,application/xhtml+xml',
+    'Accept-Language': 'en-US,en;q=0.9',
+    'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+  };
+  const token = await getFreshToken().catch(() => null);
+  if (token?.access_token) {
+    // The local server keeps OAuth credentials off the browser and uses them
+    // only while requesting YouTube's own live-chat metadata page.
+    headers.Authorization = `Bearer ${token.access_token}`;
+  }
+
+  const response = await fetch(pageUrl.toString(), {
+    method: 'GET',
+    headers,
+    redirect: 'follow',
+    signal: AbortSignal.timeout(12000)
+  });
+  const finalUrl = new URL(response.url || pageUrl.toString());
+  if (!['www.youtube.com', 'youtube.com', 'm.youtube.com'].includes(finalUrl.hostname)) {
+    throw new Error('YouTube redirected the live-chat metadata request to an unexpected host.');
+  }
+  if (!response.ok) {
+    throw new Error(`YouTube live-chat metadata returned HTTP ${response.status}.`);
+  }
+
+  const html = await response.text();
+  if (Buffer.byteLength(html, 'utf8') > 15 * 1024 * 1024) {
+    throw new Error('YouTube live-chat metadata page exceeded the 15 MiB safety limit.');
+  }
+  const emotes = parseYouTubeLiveChatEmotes(html);
+  if (!Object.keys(emotes).length) {
+    throw new Error('The YouTube live-chat page did not expose its emoji picker metadata.');
+  }
+
+  if (youtubeEmoteMetadataCache.size >= YOUTUBE_EMOTE_CACHE_MAX) {
+    const oldestKey = youtubeEmoteMetadataCache.keys().next().value;
+    if (oldestKey) youtubeEmoteMetadataCache.delete(oldestKey);
+  }
+  youtubeEmoteMetadataCache.set(videoId, { emotes, timestamp: Date.now() });
+  return emotes;
 }
 
 function assertLocalHost(req) {
@@ -532,6 +589,28 @@ async function handleApi(req, res, url) {
       });
     } catch (error) {
       sendJson(res, 401, { configured: true, authenticated: false, error: `Could not refresh the saved YouTube authorization: ${error.message}` });
+    }
+    return;
+  }
+
+  if (req.method === 'GET' && url.pathname === '/api/youtube/emotes') {
+    const videoId = String(url.searchParams.get('videoId') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      sendJson(res, 400, { error: 'A valid 11-character YouTube video ID is required.' });
+      return;
+    }
+    try {
+      const emotes = await fetchYouTubeLiveChatEmotes(videoId);
+      sendJson(res, 200, {
+        videoId,
+        emotes,
+        count: Object.keys(emotes).length,
+        source: 'youtube-live-chat-page'
+      });
+    } catch (error) {
+      sendJson(res, 502, {
+        error: error?.message || 'YouTube live-chat emote metadata is unavailable.'
+      });
     }
     return;
   }
