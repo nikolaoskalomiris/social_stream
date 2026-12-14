@@ -30,6 +30,14 @@ const fixtureData = {
               }
             },
             {
+              shortcuts: [':gstatic-emote:'],
+              image: {
+                thumbnails: [
+                  { url: 'https://www.gstatic.com/youtube/img/emojis/fixture.png', width: 32, height: 32 }
+                ]
+              }
+            },
+            {
               shortcuts: [':unsafe-host:'],
               image: {
                 thumbnails: [
@@ -68,6 +76,7 @@ const emotes = parseYouTubeLiveChatEmotes(html);
 assert.equal(emotes[':future-emote:'], 'https://yt3.ggpht.com/future-large=w48-h48-c-k-nd');
 assert.equal(emotes[':future-alias:'], 'https://yt3.ggpht.com/future-large=w48-h48-c-k-nd');
 assert.equal(emotes[':unicode-✨:'], 'https://yt3.ggpht.com/unicode=w32-h32-c-k-nd');
+assert.equal(emotes[':gstatic-emote:'], 'https://www.gstatic.com/youtube/img/emojis/fixture.png');
 assert.equal(Object.hasOwn(emotes, ':unsafe-host:'), false,
   'Only YouTube-owned thumbnail hosts may be returned');
 assert.equal(Object.hasOwn(emotes, ':contains whitespace:'), false,
