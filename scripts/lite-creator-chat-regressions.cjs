@@ -37,5 +37,8 @@ assert.ok(app.includes("action: 'provider-signout'") &&
   app.includes("action: 'auth-updated'") &&
   app.includes('refreshLocalProviderAuth'),
   'OAuth sign-out and completed reauthorization must synchronize with the hidden runtime owner');
+assert.ok(app.includes("['youtube', 'twitch'].includes(plugin.id)") &&
+  app.includes('needsProviderAuthorization'),
+  'Only YouTube/Twitch reauthorization may bypass the provider runtime lease; other sources remain single-owner');
 
 console.log('Lite creator chat: YouTube/Twitch send permissions, provider send adapters and relay commands pass');

@@ -282,11 +282,11 @@ function guardPluginRuntimeControls(plugin) {
 
   const connect = plugin.handleConnect.bind(plugin);
   plugin.handleConnect = () => {
-    const hasValidToken = typeof plugin.isTokenValid === 'function' && plugin.isTokenValid();
+    const needsProviderAuthorization = ['youtube', 'twitch'].includes(plugin.id) &&
+      typeof plugin.isTokenValid === 'function' && !plugin.isTokenValid();
     // Allow sign-in/reauthorization from Capture even when CHAT currently owns
-    // the provider runtime. A valid existing token is already being used by
-    // the owner and must not start a second connection.
-    if (!hasValidToken || isStandaloneOverlay || providerRuntimeOwned) return connect();
+    // the provider runtime, but never let unrelated sources bypass the lease.
+    if (needsProviderAuthorization || isStandaloneOverlay || providerRuntimeOwned) return connect();
     void claimProviderRuntimeLease().then(claimed => {
       if (claimed) connect();
       else updateSessionStatus('The other SoR dock is managing the live chat connection.', 'info');
