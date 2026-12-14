@@ -89,6 +89,7 @@ function createContext(instanceId) {
 	vm.runInContext(
 		[
 			"var youtubeInitialTargetResolutionPending = true;",
+			"var liveChatConnectionGeneration = 0;",
 			"var ownBroadcastLookupChannelId = '';",
 			"var ownBroadcastLookupPromise = null;",
 			"var activeYouTubeBroadcastMonitorLease = null;",
@@ -392,6 +393,29 @@ assert.strictEqual(context.consumeYouTubeInitialTargetResolution(), true);
 	pageB.releaseYouTubeBroadcastMonitorLease();
 	context.releaseYouTubeBroadcastMonitorLease();
 
+	// A disconnect during the asynchronous lease-settle window must cancel the
+	// pending selection instead of connecting to a stream from the old session.
+	sharedStorage.clear();
+	const stalePage = createContext("monitor-stale-generation");
+	const pendingStaleSelection = stalePage.selectAvailableOwnYouTubeBroadcast([
+		{
+			id: "stale-generation-video",
+			snippet: {
+				channelId: "UC-stale-generation",
+				liveChatId: "chat-stale-generation",
+				actualStartTime: "2026-07-28T11:30:00Z"
+			},
+			status: { lifeCycleStatus: "live" }
+		}
+	], "UC-stale-generation");
+	stalePage.liveChatConnectionGeneration += 1;
+	stalePage.releaseYouTubeBroadcastMonitorLease();
+	assert.strictEqual(
+		await pendingStaleSelection,
+		null,
+		"a broadcast claim must be cancelled when the live-chat connection generation changes"
+	);
+
 	const racePageA = createContext("monitor-race-a");
 	const racePageB = createContext("monitor-race-b");
 	const raceResults = await Promise.all([
@@ -451,6 +475,10 @@ assert.strictEqual(context.consumeYouTubeInitialTargetResolution(), true);
 	assert.ok(
 		source.includes("activateYouTubeBroadcastMonitorLease(authenticatedChannelId, currentStream.id, monitorMode);"),
 		"successful explicit and automatic connections must advertise their active video"
+	);
+	assert.ok(
+		source.includes("liveChatConnectionGeneration++;"),
+		"disconnect/reconnect cleanup must invalidate pending broadcast claims"
 	);
 
 	console.log("YouTube own-broadcast auto-connect tests passed.");
