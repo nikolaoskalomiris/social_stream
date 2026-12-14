@@ -25,6 +25,13 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     this.streamClient = null;
     this.streamClientDisposers = [];
     this.streamDeliveryGeneration = 0;
+    this.streamingFallbackToPolling = false;
+    this.streamForbiddenProbeInFlight = false;
+  }
+
+  disable() {
+    this.streamingFallbackToPolling = false;
+    super.disable();
   }
 
   stopListening() {
@@ -37,6 +44,12 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
 
   startListening() {
     if (this.state !== 'connected') {
+      return;
+    }
+
+    if (this.streamingFallbackToPolling) {
+      this.debugLog('Using YouTube Data API polling because Streaming API access was denied for the active chat.');
+      super.startListening();
       return;
     }
 
@@ -61,8 +74,65 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         if (this.state !== 'connected') {
           return;
         }
+        if (Number(error?.status) === 403) {
+          void this.handleStreamingForbidden(error);
+          return;
+        }
         this.reportError(error);
       });
+  }
+
+  async handleStreamingForbidden(error) {
+    if (this.streamForbiddenProbeInFlight || this.state !== 'connected') {
+      return;
+    }
+
+    this.streamForbiddenProbeInFlight = true;
+    const setupGeneration = this.liveChatSetupGeneration;
+    const chatId = this.liveChatId;
+    // Stop the stream client before probing so its own retry timer cannot
+    // race the decision to recover the broadcast or fall back to REST polling.
+    this.stopListening();
+
+    try {
+      const chatIsActive = await this.isLiveChatIdActive(chatId, setupGeneration);
+      if (setupGeneration !== this.liveChatSetupGeneration || this.state !== 'connected') {
+        return;
+      }
+
+      if (!chatIsActive) {
+        const inactiveError = new Error(error?.message || 'YouTube live chat is no longer active.');
+        inactiveError.reason = 'liveChatEnded';
+        inactiveError.status = Number(error?.status) || 403;
+        if (this.beginLiveChatRecovery({ reason: inactiveError })) {
+          return;
+        }
+        this.stopSubscriberWatcher();
+        this.reportError(error);
+        return;
+      }
+
+      // A streamList 403 can mean that streaming is unsupported in this
+      // browser/network environment even though liveChatMessages.list works.
+      // Keep the source connected and use the supported REST polling path.
+      this.streamingFallbackToPolling = true;
+      this.log('YouTube Streaming API returned 403, but the live chat is active. Falling back to regular YouTube chat polling.', {
+        status: Number(error?.status) || 403,
+        reason: error?.detail?.error?.errors?.[0]?.reason || error?.code || null
+      }, { kind: 'warn' });
+      super.startListening();
+    } catch (probeError) {
+      if (setupGeneration !== this.liveChatSetupGeneration || this.state !== 'connected') {
+        return;
+      }
+      this.debugLog('Could not verify the active YouTube chat after a Streaming API 403.', {
+        error: probeError?.message || String(probeError)
+      });
+      this.stopSubscriberWatcher();
+      this.reportError(error);
+    } finally {
+      this.streamForbiddenProbeInFlight = false;
+    }
   }
 
   ensureStreamClient() {
@@ -130,9 +200,12 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         if (this.state !== 'connected') {
           return;
         }
-        const reason = error.detail?.error?.errors?.[0]?.reason;
+        const reason = error.detail?.error?.errors?.[0]?.reason || error.reason || error.code;
         const terminalAuthFailure = error.code === 'TOKEN_REFRESH_FAILED' ||
           error.code === 'TOKEN_PROVIDER_ERROR' || error.code === 'LOCAL_AUTH_ERROR';
+        if (this.isLiveChatInactiveError(error) && this.beginLiveChatRecovery({ reason: error })) {
+          return;
+        }
         if (!terminalAuthFailure && (
             error.code === 'TOKEN_EXPIRED' || !error.status || error.status === 408 ||
             error.status === 429 || error.status >= 500 || reason === 'rateLimitExceeded' || reason === 'userRateLimitExceeded')) {
@@ -140,6 +213,10 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
             status: error.status,
             code: error.code
           });
+          return;
+        }
+        if (Number(error.status) === 403) {
+          void this.handleStreamingForbidden(error);
           return;
         }
         this.stopListening();
