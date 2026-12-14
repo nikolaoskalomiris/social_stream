@@ -1156,8 +1156,22 @@ export class YoutubePlugin extends BasePlugin {
     let manualSource = null;
     let manualLegacy = false;
 
-    if (this.chatIdInput && this.chatIdInput.value.trim()) {
-      manualId = this.chatIdInput.value.trim();
+    const inputChatId = this.chatIdInput && typeof this.chatIdInput.value === 'string'
+      ? this.chatIdInput.value.trim()
+      : '';
+    // The settings field mirrors the currently selected chat ID. A value that
+    // still matches an automatically discovered ID is not a manual override.
+    // Only treat the field as manual when it differs from the synchronized
+    // auto value, or when the current source is already explicitly manual.
+    const inputIsMirroredAutoId = Boolean(
+      inputChatId &&
+      this.chatIdSource === 'auto' &&
+      this.liveChatId &&
+      inputChatId === this.liveChatId.trim()
+    );
+
+    if (inputChatId && !inputIsMirroredAutoId) {
+      manualId = inputChatId;
       manualSource = 'manual';
       manualLegacy = false;
     } else if ((this.liveChatId && this.liveChatId.trim()) && (!bypassStoredManual || this.chatIdSource !== 'manual')) {
