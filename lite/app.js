@@ -266,8 +266,8 @@ function startProviderRuntimeLeaseMonitor() {
         storage.set(providerRuntimeLeaseKey, { ...current, expiresAt: Date.now() + providerRuntimeLeaseTtlMs });
         return;
       }
-      providerRuntimeOwned = false;
       plugins.forEach(plugin => { if (plugin.state !== 'idle') plugin.handleDisconnect(); });
+      providerRuntimeOwned = false;
       return;
     }
     if (!current || current.expiresAt <= Date.now()) {
@@ -946,6 +946,7 @@ function normalizeActivityEntry(entry) {
 
     const id = entry.id || payload.id || `event-${timestamp}-${Math.floor(Math.random() * 1000)}`;
     const normalizedPayload = { ...payload };
+    normalizedPayload.id = normalizedPayload.id || id;
     if (!normalizedPayload.timestamp) {
       normalizedPayload.timestamp = timestamp;
     }
@@ -1200,13 +1201,6 @@ function buildStatusNode(entry) {
   message.className = 'activity-status__message';
   message.textContent = entry.message || '';
   row.appendChild(message);
-
-  if (entry.detail !== undefined && debugEnabled) {
-    const detail = document.createElement('pre');
-    detail.className = 'activity-status__detail';
-    detail.textContent = typeof entry.detail === 'string' ? entry.detail : JSON.stringify(entry.detail, null, 2);
-    row.appendChild(detail);
-  }
 
   return row;
 }
@@ -1986,13 +1980,18 @@ function handleRelayControl(payload) {
     return;
   }
   if (payload.action === 'send-message') {
-    if (!providerRuntimeOwned || !payload.requestId || processedCreatorSendIds.has(payload.requestId)) return;
+    const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+    const targets = Array.isArray(payload.targets)
+      ? payload.targets.filter(platform => platform === 'youtube' || platform === 'twitch')
+      : [];
+    if (!providerRuntimeOwned || !payload.requestId || processedCreatorSendIds.has(payload.requestId) ||
+        !text || text.length > 200 || !targets.length) return;
     processedCreatorSendIds.add(payload.requestId);
     if (processedCreatorSendIds.size > 200) processedCreatorSendIds.delete(processedCreatorSendIds.values().next().value);
-    void executeCreatorMessageCommand(payload);
+    void executeCreatorMessageCommand({ ...payload, text, targets });
     return;
   }
-  if (payload.action === 'send-result' && isActivityPopoutView) {
+  if (payload.action === 'send-result' && isActivityPopoutView && pendingCreatorSendIds.has(payload.requestId)) {
     pendingCreatorSendIds.delete(payload.requestId);
     const results = Array.isArray(payload.results) ? payload.results : [];
     const summary = results.map(result => `${result.platform === 'youtube' ? 'YouTube' : 'Twitch'}: ${result.ok ? 'sent' : (result.error || 'failed')}`).join(' · ');
@@ -2042,6 +2041,7 @@ async function submitCreatorChatMessage() {
 
   const requestId = `creator-send-${Date.now()}-${++creatorSendCounter}`;
   pendingCreatorSendIds.add(requestId);
+  if (pendingCreatorSendIds.size > 100) pendingCreatorSendIds.delete(pendingCreatorSendIds.values().next().value);
   setCreatorComposerStatus('Sending…', 'idle');
   const accepted = await localChatRelay.publish({ type: 'sor-control', action: 'send-message', requestId, text, targets, timestamp: Date.now() });
   if (!accepted) {
