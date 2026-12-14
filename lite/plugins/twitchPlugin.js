@@ -369,6 +369,17 @@ export class TwitchPlugin extends BasePlugin {
     return this.token && !this.isTokenExpired();
   }
 
+  async sendChatMessage(messageText) {
+    const text = String(messageText || '').trim();
+    if (!text) throw new Error('Twitch message cannot be empty.');
+    if (this.state !== 'connected' || !this.chatClient) throw new Error('Twitch chat is not connected.');
+    const tokenReady = await this.ensureLocalAccessToken();
+    if (!tokenReady || !this.isTokenValid()) throw new Error('Twitch authorization is unavailable. Sign in again through SoR CAPTURE.');
+    const scopes = Array.isArray(this.token.scope) ? this.token.scope : String(this.token.scope || '').split(/\s+/);
+    if (!scopes.includes('chat:edit')) throw new Error('Twitch chat sending requires chat:edit. Sign out and authorize Twitch again.');
+    return this.chatClient.sendMessage(text, this.channelName || this.identity?.login);
+  }
+
   signOut() {
     this.disable();
     fetch('/api/twitch/signout', { method: 'POST' }).catch(() => {});

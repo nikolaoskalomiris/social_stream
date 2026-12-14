@@ -22,10 +22,11 @@ const CLIENT_FILE = path.join(CONFIG_DIR, 'google-oauth-client.json');
 const TOKEN_FILE = path.join(CONFIG_DIR, 'youtube-token.json');
 const TWITCH_CLIENT_FILE = path.join(CONFIG_DIR, 'twitch-oauth-client.json');
 const TWITCH_TOKEN_FILE = path.join(CONFIG_DIR, 'twitch-token.json');
-// The Lite integration only reads broadcasts, videos, live chat, and recent
-// subscribers. youtube.readonly authorizes each endpoint used by this client.
+// Lite reads broadcasts, videos, live chat, and recent subscribers; the
+// creator composer also inserts text messages into the active live chat.
 const SCOPES = [
-  'https://www.googleapis.com/auth/youtube.readonly'
+  'https://www.googleapis.com/auth/youtube.readonly',
+  'https://www.googleapis.com/auth/youtube.force-ssl'
 ];
 const TWITCH_SCOPES = [
   'chat:read',
@@ -311,7 +312,15 @@ function handleChatRelayEvents(req, res, url) {
 
   const rawLastEventId = req.headers['last-event-id'];
   const lastEventId = rawLastEventId && /^\d+$/.test(rawLastEventId) ? Number(rawLastEventId) : null;
-  const replay = lastEventId === null ? room.events : room.events.filter(event => event.id > lastEventId);
+  const replayCandidates = lastEventId === null ? room.events : room.events.filter(event => event.id > lastEventId);
+  const replay = replayCandidates.filter(event => {
+    const message = event.message;
+    if (message?.type !== 'sor-control') return true;
+    if (message.action === 'clear') return true;
+    // A brand-new CHAT page must never re-send an old creator command. Only
+    // EventSource reconnections with Last-Event-ID may receive missed commands.
+    return lastEventId !== null && message.action === 'send-message';
+  });
   replay.forEach(event => writeChatRelayEvent(res, event));
 
   const heartbeat = setInterval(() => {

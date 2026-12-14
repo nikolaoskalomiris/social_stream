@@ -18,14 +18,14 @@ export class LocalChatRelay {
 
   setSessionId(sessionId, { mode = 'off' } = {}) {
     const nextSession = String(sessionId || '').trim();
-    const nextMode = mode === 'receive' || mode === 'publish' ? mode : 'off';
+    const nextMode = mode === 'receive' || mode === 'publish' || mode === 'duplex' ? mode : 'off';
     if (nextSession === this.sessionId && nextMode === this.mode && (nextMode !== 'receive' || this.source)) return;
 
     this.closeSource();
     this.sessionId = nextSession;
     this.mode = nextMode;
     this.closed = false;
-    if (!this.enabled || !nextSession || nextMode !== 'receive') return;
+    if (!this.enabled || !nextSession || !['receive', 'duplex'].includes(nextMode)) return;
     if (typeof EventSource !== 'function') {
       this.onStatus({ state: 'unavailable', label: 'Local relay unavailable' });
       return;
@@ -57,7 +57,7 @@ export class LocalChatRelay {
   }
 
   publish(message) {
-    if (!this.enabled || this.mode !== 'publish' || !this.sessionId || !message ||
+    if (!this.enabled || !['publish', 'duplex'].includes(this.mode) || !this.sessionId || !message ||
         typeof message !== 'object' || Array.isArray(message) || this.closed) return Promise.resolve(false);
 
     let body;

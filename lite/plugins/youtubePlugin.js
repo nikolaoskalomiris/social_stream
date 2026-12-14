@@ -7,6 +7,7 @@ import { safeHtml, htmlToText, getChatPreviewText } from '../utils/helpers.js';
 const TOKEN_KEY = 'youtube.token';
 const LOCAL_TOKEN_SOURCE = 'sor-local-server';
 const YOUTUBE_READONLY_SCOPE = 'https://www.googleapis.com/auth/youtube.readonly';
+const YOUTUBE_SEND_SCOPE = 'https://www.googleapis.com/auth/youtube.force-ssl';
 const CHAT_ID_KEY = 'youtube.chatId';
 const CHAT_ID_SOURCE_KEY = 'youtube.chatIdSource';
 const CHANNEL_KEY = 'youtube.channel';
@@ -726,6 +727,44 @@ export class YoutubePlugin extends BasePlugin {
 
   isTokenValid() {
     return this.token && !this.isTokenExpired();
+  }
+
+  hasYouTubeChatSendScope(token = this.token) {
+    const scopeValue = token?.scope;
+    const scopes = Array.isArray(scopeValue)
+      ? scopeValue
+      : (typeof scopeValue === 'string' ? scopeValue.split(/\s+/) : []);
+    return scopes.includes(YOUTUBE_SEND_SCOPE) || scopes.includes('https://www.googleapis.com/auth/youtube');
+  }
+
+  async sendChatMessage(messageText) {
+    const text = String(messageText || '').trim();
+    if (!text) throw new Error('YouTube message cannot be empty.');
+    if (this.state !== 'connected' || !this.liveChatId) throw new Error('YouTube live chat is not connected.');
+
+    const tokenReady = await this.ensureLocalAccessToken();
+    if (!tokenReady || !this.isTokenValid()) throw new Error('YouTube authorization is unavailable. Sign in again through SoR CAPTURE.');
+    if (!this.hasYouTubeChatSendScope()) {
+      throw new Error('YouTube chat sending is not authorized. Sign out of YouTube in SoR CAPTURE, then sign in again to grant the YouTube chat permission.');
+    }
+
+    const response = await fetch('https://www.googleapis.com/youtube/v3/liveChat/messages?part=snippet', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${this.token.accessToken}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        snippet: {
+          liveChatId: this.liveChatId,
+          type: 'textMessageEvent',
+          textMessageDetails: { messageText: text }
+        }
+      })
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data?.error?.message || `YouTube chat send failed (${response.status}).`);
+    return data;
   }
 
   signOut() {
