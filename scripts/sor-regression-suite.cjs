@@ -11,6 +11,7 @@ const packages = {
   lite: [
     ['scripts/sor-local-server-regressions.cjs'],
     ['scripts/lite-local-chat-relay-regressions.cjs'],
+    ['scripts/lite-youtube-retry-regressions.cjs'],
     ['scripts/twitch-chat-metadata.test.cjs'],
     ['scripts/twitch-websocket-lifecycle.test.js'],
     ['tests/twitch-chatClient-subgift.test.js'],

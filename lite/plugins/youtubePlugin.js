@@ -823,7 +823,9 @@ export class YoutubePlugin extends BasePlugin {
     const status = Number(error.status) || 0;
     const reason = String(error.reason || error.code || '')
       .toLowerCase()
-      .replace(/[\\s_-]+/g, '');
+      .replaceAll(' ', '')
+      .replaceAll('_', '')
+      .replaceAll('-', '');
     const message = String(error.message || '').toLowerCase();
 
     if ([408, 429, 500, 502, 503, 504].includes(status)) return true;

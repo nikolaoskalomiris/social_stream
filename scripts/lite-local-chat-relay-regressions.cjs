@@ -91,6 +91,35 @@ async function waitForServer(origin, child, output) {
 
     await chat.waitForFunction(() => document.getElementById('chat-relay-status')?.dataset.state === 'connected');
     await isolatedChat.waitForFunction(() => document.getElementById('chat-relay-status')?.dataset.state === 'connected');
+
+    const diagnostic = {
+      type: 'sor-control',
+      action: 'activity-log',
+      senderId: 'fixture-provider-runtime-owner',
+      entry: {
+        id: 'fixture-chat-only-diagnostic',
+        kind: 'error',
+        plugin: 'youtube',
+        message: 'Fixture transient diagnostic',
+        timestamp: Date.now()
+      },
+      timestamp: Date.now()
+    };
+    await capture.evaluate(async ({ session, message }) => {
+      const response = await fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message })
+      });
+      if (!response.ok) throw new Error(`Fixture relay publish failed: HTTP ${response.status}`);
+    }, { session, message: diagnostic });
+    await capture.waitForFunction(() => document.querySelector('#activity-log')?.textContent.includes('Fixture transient diagnostic'));
+    await chat.waitForTimeout(100);
+    assert.ok((await capture.locator('#activity-log').textContent()).includes('Fixture transient diagnostic'),
+      'Provider diagnostics must be delivered to SoR CAPTURE Activity');
+    assert.ok(!(await chat.locator('#activity-log').textContent()).includes('Fixture transient diagnostic'),
+      'Provider diagnostics must never appear in SoR CHAT');
+
     await capture.locator('#session-test').waitFor({ state: 'visible' });
     await capture.locator('#session-test').click();
 

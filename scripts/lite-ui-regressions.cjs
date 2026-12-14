@@ -43,8 +43,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
   assert.doesNotMatch(guideSource, /kick/i, 'The Lite setup guide must not advertise Kick');
   assert.doesNotMatch(readmeSource, /^-\s+Kick chat\b|configure Kick using \*\*Options\*\*|^\s*\|--\s+kickPlugin\.js|Kick depends on public metadata/im, 'The Lite README must not advertise Kick as a supported Capture source');
   assert.equal(fs.existsSync('lite/plugins/kickPlugin.js'), false, 'The Lite Kick plugin must be removed');
-  assert.ok(indexSource.includes('data-sor-build="sor-20261214-chat-workflow-1"'), 'Capture page build fingerprint must be current');
-  assert.ok(indexSource.includes('./app.js?build=sor-20261214-chat-workflow-1'), 'Capture page must load the cache-busted app module');
+  assert.ok(indexSource.includes('data-sor-build="sor-20261214-chat-workflow-2"'), 'Capture page build fingerprint must be current');
+  assert.ok(indexSource.includes('./app.js?build=sor-20261214-chat-workflow-2'), 'Capture page must load the cache-busted app module');
 
   assert.ok(
     appSource.includes("updateSessionStatus('Twitch authorization completed.', 'success');"),
@@ -94,6 +94,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Normal Capture activity must not append raw JSON detail blocks');
   assert.ok(indexSource.includes('id="chat-composer"') && indexSource.includes('id="chat-emoji-picker"'),
     'SoR CHAT must include the creator composer and Unicode emoji picker');
+  assert.ok(indexSource.includes('placeholder="Type message..."'),
+    'The creator composer must show the Type message placeholder');
   assert.ok(appSource.includes("const explicitSessionId = (url.searchParams.get('session') || '').trim();") &&
     appSource.includes("const storedSession = explicitSessionId || storage.get(sessionKey, '');"),
     'An explicit dock session query must override per-dock local storage');
@@ -592,6 +594,7 @@ const MOCK_RELAY_HTML = `<!doctype html>
     assert.equal(await page.locator('#activity-heading').isVisible(), false);
     assert.equal(await page.locator('#chat-relay-status').isVisible(), true);
     assert.equal(await page.locator('#chat-composer').isVisible(), true);
+    assert.equal(await page.locator('#chat-composer-input').getAttribute('placeholder'), 'Type message...');
     assert.equal(await page.locator('#chat-send-youtube').isChecked(), true);
     assert.equal(await page.locator('#chat-send-twitch').isChecked(), true);
     assert.equal(await page.locator('.activity-empty').count(), 0,

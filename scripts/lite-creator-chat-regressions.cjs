@@ -10,12 +10,20 @@ const youtube = fs.readFileSync(path.join(root, 'lite/plugins/youtubePlugin.js')
 const twitch = fs.readFileSync(path.join(root, 'lite/plugins/twitchPlugin.js'), 'utf8');
 const chatClient = fs.readFileSync(path.join(root, 'providers/twitch/chatClient.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'lite/app.js'), 'utf8');
+const index = fs.readFileSync(path.join(root, 'lite/index.html'), 'utf8');
 
 assert.ok(server.includes('https://www.googleapis.com/auth/youtube.force-ssl'),
   'Local YouTube OAuth must request permission to send live-chat messages');
-assert.ok(server.includes("if (message.action === 'clear') return true;") &&
+assert.ok(server.includes("message.action === 'clear' || message.action === 'activity-log'") &&
   server.includes("['send-message', 'send-result', 'auth-updated', 'provider-signout'].includes(message.action)"),
-  'The relay must replay Clear state but suppress stale creator commands on a brand-new dock load');
+  'The relay must replay Clear and Capture diagnostics but suppress stale creator commands');
+assert.ok(app.includes("if (isActivityPopoutView && normalized.kind !== 'event')") &&
+  app.includes("action: 'activity-log'") &&
+  app.includes("if (payload.action === 'activity-log')"),
+  'SoR CHAT must relay system/connection diagnostics to Capture instead of rendering them');
+assert.ok(index.includes('placeholder="Type message..."') &&
+  !index.includes('Message as your creator account'),
+  'The creator composer must use the concise Type message placeholder');
 assert.ok(youtube.includes("replace(/\\s*\\r?\\n\\s*/g, ' ')") &&
   twitch.includes("replace(/\\s*\\r?\\n\\s*/g, ' ')"),
   'Both provider adapters must flatten multiline drafts into a single chat message');
@@ -54,4 +62,10 @@ assert.ok(app.includes("['youtube', 'twitch'].includes(plugin.id)") &&
   app.includes('needsProviderAuthorization'),
   'Only YouTube/Twitch reauthorization may bypass the provider runtime lease; other sources remain single-owner');
 
-console.log('Lite creator chat: YouTube/Twitch send permissions, provider send adapters and relay commands pass');
+assert.ok(youtube.includes('isTransientApiError(error)') &&
+  youtube.includes('handleTransientBroadcastDiscoveryError(error)') &&
+  youtube.includes('schedulePollRetry(error, generation)') &&
+  youtube.includes('getRetryAfterMs(response)'),
+  'YouTube must retry transient discovery/poll failures with bounded backoff and Retry-After support');
+
+console.log('Lite creator chat: provider sends, Capture-only diagnostics, composer placeholder and YouTube retry hooks pass');
