@@ -6,6 +6,33 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
 
 const BUILD_ID = 'sor-20261214-kick-removal-2';
 
+function isKickRequest(requestUrl) {
+  let parsed;
+  try {
+    parsed = new URL(requestUrl);
+  } catch (_) {
+    return /kick/i.test(requestUrl);
+  }
+
+  // The cache-busting build ID contains the phrase "kick-removal". Ignore
+  // only that exact fingerprint parameter; inspect the host, path and all
+  // other query parameters for actual Kick endpoints or assets.
+  const query = Array.from(parsed.searchParams.entries())
+    .filter(([name, value]) => name !== 'build' || value !== BUILD_ID)
+    .map(([name, value]) => `${name}=${value}`)
+    .join('&');
+  return /kick/i.test(`${parsed.origin}${parsed.pathname}${query ? `?${query}` : ''}`);
+}
+
+assert.equal(
+  isKickRequest(`http://127.0.0.1:4251/lite/app.js?build=${BUILD_ID}`),
+  false,
+  'The cache-busting fingerprint is not a Kick request'
+);
+assert.equal(isKickRequest('https://api.kick.com/api/v2/channels'), true);
+assert.equal(isKickRequest('https://assets.example.test/emotes/kick/badge.png'), true);
+assert.equal(isKickRequest('https://example.test/chat?provider=kick'), true);
+
 (async () => {
   const html = fs.readFileSync('lite/index.html', 'utf8');
   const app = fs.readFileSync('lite/app.js', 'utf8');
@@ -28,7 +55,7 @@ const BUILD_ID = 'sor-20261214-kick-removal-2';
     });
     await context.route('**/*', route => {
       const requestUrl = route.request().url();
-      if (/kick/i.test(requestUrl)) kickRequests.push(requestUrl);
+      if (isKickRequest(requestUrl)) kickRequests.push(requestUrl);
       if (requestUrl.startsWith('http://127.0.0.1:4251/')) return route.continue();
       return route.abort();
     });
