@@ -160,7 +160,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     ]);
     const expectedNativeImageIds = {
       ':face-red-droopy-eyes:': 'oih9s26MOYPWC_uL6tgaeOlXSGBv8MMoDrWzBt-80nEiVSL9nClgnuzUAKqkU9_TWygF6CI',
-      ':elbowbump:': '2ou58X5XuhTrxjtIM2wew1f-HKRh_N_T5SILQgHE-WD9dySzzJdGwL4R1gpKiJXcbtq6sjQ'
+      ':elbowbump:': '2ou58X5XuhTrxjtIM2wew1f-HKRhN_T5SILQgHE-WD9dySzzJdGwL4R1gpKiJXcbtq6sjQ'
     };
     for (const entry of results.youtubeLegacyFallbacks) {
       assert.equal(
