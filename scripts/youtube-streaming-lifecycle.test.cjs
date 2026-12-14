@@ -408,3 +408,38 @@ test('YouTube Streaming API stops after one rejected forced-refresh token', asyn
   assert.match(errors.at(-1)?.message || '', /Sign in again through SoR CAPTURE/);
   client.stop();
 });
+
+
+test('YouTube Streaming API preserves HTTP 403 live-chat error reasons', async () => {
+  const source = read('providers/youtube/liveChat.js');
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const { createYouTubeLiveChat } = await import(moduleUrl);
+  const errors = [];
+  const client = createYouTubeLiveChat({
+    mode: 'stream',
+    streaming: { endpoint: 'https://example.invalid/live-chat' },
+    tokenProvider: async () => ({ accessToken: 'fixture-token' }),
+    fetchImplementation: async () => ({
+      ok: false,
+      status: 403,
+      statusText: 'Forbidden',
+      json: async () => ({
+        error: {
+          code: 403,
+          message: 'The specified live chat is no longer live.',
+          errors: [{ reason: 'liveChatEnded' }]
+        }
+      })
+    }),
+    abortControllerFactory: () => new AbortController()
+  });
+  client.on('error', error => errors.push(error));
+
+  await assert.rejects(client.start({ chatId: 'fixture-chat' }), /liveChatEnded/);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].status, 403);
+  assert.equal(errors[0].code, 'liveChatEnded');
+  assert.equal(errors[0].reason, 'liveChatEnded');
+  assert.match(errors[0].message, /no longer live/i);
+  client.stop();
+});
