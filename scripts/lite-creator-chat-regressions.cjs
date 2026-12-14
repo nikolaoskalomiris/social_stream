@@ -13,6 +13,9 @@ const app = fs.readFileSync(path.join(root, 'lite/app.js'), 'utf8');
 
 assert.ok(server.includes('https://www.googleapis.com/auth/youtube.force-ssl'),
   'Local YouTube OAuth must request permission to send live-chat messages');
+assert.ok(server.includes("if (message.action === 'clear') return true;") &&
+  server.includes("['send-message', 'send-result', 'auth-updated', 'provider-signout'].includes(message.action)"),
+  'The relay must replay Clear state but suppress stale creator commands on a brand-new dock load');
 assert.ok(youtube.includes('liveChatMessages?part=snippet') &&
   youtube.includes("type: 'textMessageEvent'") &&
   youtube.includes('textMessageDetails: { messageText: text }'),

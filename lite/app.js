@@ -2103,7 +2103,7 @@ function initChatComposer() {
     input.style.height = `${Math.min(input.scrollHeight, 112)}px`;
   });
   elements.chatComposerInput?.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
       elements.chatComposer.requestSubmit();
     }

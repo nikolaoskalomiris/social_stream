@@ -43,8 +43,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
   assert.doesNotMatch(guideSource, /kick/i, 'The Lite setup guide must not advertise Kick');
   assert.doesNotMatch(readmeSource, /^-\s+Kick chat\b|configure Kick using \*\*Options\*\*|^\s*\|--\s+kickPlugin\.js|Kick depends on public metadata/im, 'The Lite README must not advertise Kick as a supported Capture source');
   assert.equal(fs.existsSync('lite/plugins/kickPlugin.js'), false, 'The Lite Kick plugin must be removed');
-  assert.ok(indexSource.includes('data-sor-build="sor-20261214-kick-removal-2"'), 'Capture page build fingerprint must be current');
-  assert.ok(indexSource.includes('./app.js?build=sor-20261214-kick-removal-2'), 'Capture page must load the cache-busted app module');
+  assert.ok(indexSource.includes('data-sor-build="sor-20261214-chat-workflow-1"'), 'Capture page build fingerprint must be current');
+  assert.ok(indexSource.includes('./app.js?build=sor-20261214-chat-workflow-1'), 'Capture page must load the cache-busted app module');
 
   assert.ok(
     appSource.includes("updateSessionStatus('Twitch authorization completed.', 'success');"),
@@ -594,6 +594,14 @@ const MOCK_RELAY_HTML = `<!doctype html>
       'SoR CHAT must not show the centered waiting placeholder');
     assert.equal(await page.locator('.activity-status__message').filter({ hasText: 'Session set to' }).count(), 0,
       'Opening SoR CHAT must not create a session-ID system bubble');
+    await page.locator('#chat-emoji-toggle').click();
+    await page.locator('#chat-emoji-picker [data-emoji="🔥"]').click();
+    assert.equal(await page.locator('#chat-composer-input').inputValue(), '🔥',
+      'The bundled emoji picker must insert Unicode emoji into the composer');
+    await page.locator('#chat-composer-input').fill('first line\nsecond line\nthird line');
+    assert.ok(await page.locator('#chat-composer-input').evaluate(node => node.getBoundingClientRect().height > 38),
+      'The composer textarea must expand for multiline text');
+    await page.locator('#chat-composer-input').fill('');
     assert.equal(await page.title(), 'SoR CHAT — State Of Reason');
     assert.ok((await page.locator('#activity-log').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
     assert.equal(await page.locator('#session').isVisible(), false);
