@@ -54,6 +54,13 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       youtubeContainer.innerHTML = youtubeRendered;
       const youtubeCachedContainer = document.createElement('div');
       youtubeCachedContainer.innerHTML = youtubeRenderedFromCache;
+      const fallbackYoutubeManager = new EmoteManager();
+      fallbackYoutubeManager.fetchChannelEmotes = async () => ({});
+      const fallbackYoutubeRendered = await fallbackYoutubeManager.render(
+        ':person-turqouise-waving:', { platform: 'youtube' }
+      );
+      const fallbackYoutubeContainer = document.createElement('div');
+      fallbackYoutubeContainer.innerHTML = fallbackYoutubeRendered;
 
       const failedYoutubeManager = new EmoteManager();
       failedYoutubeManager.fetchChannelEmotes = async () => ({});
@@ -112,6 +119,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' }),
         youtubeEmoteCount: youtubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeEmoteAlts: Array.from(youtubeContainer.querySelectorAll('img.youtube-native-emote')).map(image => image.alt),
+        youtubeRemovedLegacyStillText: youtubeContainer.textContent.includes(':face-red-droopy-eyes:'),
+        youtubeFallbackEmoteCount: fallbackYoutubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeDynamicEmoteSrc: youtubeContainer.querySelector('img[alt=":new-emote-added-later:"]')?.getAttribute('src'),
         youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
         youtubeCachedEmoteCount: youtubeCachedContainer.querySelectorAll('img.youtube-native-emote').length,
@@ -129,16 +138,16 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
-    assert.equal(results.youtubeEmoteCount, 6,
-      'Known and dynamically discovered YouTube live-chat shortcodes must render as images, including adjacent tokens');
+    assert.equal(results.youtubeEmoteCount, 2,
+      'Only shortcuts in the active broadcast picker map should render as current YouTube emotes');
     assert.deepEqual(results.youtubeEmoteAlts, [
-      ':person-turqouise-waving:',
-      ':face-red-droopy-eyes:',
       ':face-blue-smiling:',
-      ':glasses-purple-yellow-diamond:',
-      ':face-pink-tears:',
       ':new-emote-added-later:'
     ]);
+    assert.equal(results.youtubeRemovedLegacyStillText, true,
+      'A shortcut removed from the current picker must not remain active through the legacy fallback');
+    assert.equal(results.youtubeFallbackEmoteCount, 1,
+      'The bundled lookup must remain available when no active video ID can be resolved');
     assert.match(results.youtubeDynamicEmoteSrc || '', /fixture-dynamic-emote/);
     assert.match(results.youtubeDynamicOverrideSrc || '', /fixture-updated-smiling/,
       'Fresh YouTube metadata must override a stale bundled image URL');
