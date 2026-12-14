@@ -25,19 +25,35 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
 
       const youtubeManager = new EmoteManager();
       youtubeManager.fetchChannelEmotes = async () => ({});
+      const dynamicYoutubeFetches = [];
+      youtubeManager.fetchYouTubeNativeEmotes = async videoId => {
+        dynamicYoutubeFetches.push(videoId);
+        return {
+          ':new-emote-added-later:': 'https://yt3.ggpht.com/fixture-dynamic-emote=w48-h48-c-k-nd',
+          ':face-blue-smiling:': 'https://yt3.ggpht.com/fixture-updated-smiling=w48-h48-c-k-nd'
+        };
+      };
       const youtubeShortcodes = [
         ':person-turqouise-waving:',
         ':face-red-droopy-eyes:',
         ':face-blue-smiling:',
         ':glasses-purple-yellow-diamond:',
-        ':face-pink-tears:'
+        ':face-pink-tears:',
+        ':new-emote-added-later:'
       ].join('');
+      const youtubeVideoId = 'dQw4w9WgXcQ';
       const youtubeRendered = await youtubeManager.render(
         `message ${youtubeShortcodes} unknown :not-a-youtube-emote:`,
-        { platform: 'youtube', channelId: 'fixture-youtube-channel' }
+        { platform: 'youtube', channelId: 'fixture-youtube-channel', videoId: youtubeVideoId }
+      );
+      const youtubeRenderedFromCache = await youtubeManager.render(
+        ':new-emote-added-later:',
+        { platform: 'youtube', channelId: 'fixture-youtube-channel', videoId: youtubeVideoId }
       );
       const youtubeContainer = document.createElement('div');
       youtubeContainer.innerHTML = youtubeRendered;
+      const youtubeCachedContainer = document.createElement('div');
+      youtubeCachedContainer.innerHTML = youtubeRenderedFromCache;
 
       const twitchPlugin = new TwitchPlugin({
         messenger: { getSessionId: () => 'twitch-emote-fixture', send: () => {} },
@@ -76,6 +92,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' }),
         youtubeEmoteCount: youtubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeEmoteAlts: Array.from(youtubeContainer.querySelectorAll('img.youtube-native-emote')).map(image => image.alt),
+        youtubeDynamicEmoteSrc: youtubeContainer.querySelector('img[alt=":new-emote-added-later:"]')?.getAttribute('src'),
+        youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
+        youtubeCachedEmoteCount: youtubeCachedContainer.querySelectorAll('img.youtube-native-emote').length,
+        youtubeDynamicFetches,
         youtubeUnknownTextPreserved: youtubeContainer.textContent.includes(':not-a-youtube-emote:'),
         twitchGifChatmessage: twitchPublished[0]?.chatmessage,
         twitchOrdinaryFallback: twitchPublished[1]?.chatmessage,
@@ -88,15 +108,22 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
-    assert.equal(results.youtubeEmoteCount, 5,
-      'Known YouTube live-chat shortcodes must render as images, including adjacent tokens');
+    assert.equal(results.youtubeEmoteCount, 6,
+      'Known and dynamically discovered YouTube live-chat shortcodes must render as images, including adjacent tokens');
     assert.deepEqual(results.youtubeEmoteAlts, [
       ':person-turqouise-waving:',
       ':face-red-droopy-eyes:',
       ':face-blue-smiling:',
       ':glasses-purple-yellow-diamond:',
-      ':face-pink-tears:'
+      ':face-pink-tears:',
+      ':new-emote-added-later:'
     ]);
+    assert.match(results.youtubeDynamicEmoteSrc || '', /fixture-dynamic-emote/);
+    assert.match(results.youtubeDynamicOverrideSrc || '', /fixture-updated-smiling/,
+      'Fresh YouTube metadata must override a stale bundled image URL');
+    assert.equal(results.youtubeCachedEmoteCount, 1);
+    assert.deepEqual(results.youtubeDynamicFetches, ['dQw4w9WgXcQ'],
+      'Native YouTube emote metadata must be cached per active video');
     assert.equal(results.youtubeUnknownTextPreserved, true,
       'Unknown YouTube colon tokens must remain readable text');
     assert.equal(results.twitchGifChatmessage, '',
