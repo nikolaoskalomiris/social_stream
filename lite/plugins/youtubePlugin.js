@@ -570,7 +570,8 @@ export class YoutubePlugin extends BasePlugin {
     const params = new URLSearchParams({
       part: 'id',
       liveChatId: chatId,
-      maxResults: '1'
+      // liveChatMessages.list requires maxResults to be in the 200–2000 range.
+      maxResults: '200'
     });
 
     const res = await fetch(`https://www.googleapis.com/youtube/v3/liveChat/messages?${params.toString()}`, { headers });
