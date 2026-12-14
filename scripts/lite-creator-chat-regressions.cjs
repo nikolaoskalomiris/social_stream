@@ -38,6 +38,9 @@ assert.ok(app.includes('function claimProviderRuntimeLease()') &&
   'SoR CHAT must be able to own the hidden provider runtime and auto-connect without mounting Capture controls');
 assert.ok(app.includes("action: 'provider-signout'") &&
   app.includes("action: 'auth-updated'") &&
+  app.includes("notifyProviderAuthUpdated('youtube')") &&
+  app.includes("notifyProviderAuthUpdated('twitch')") &&
+  app.includes("payload.platform === 'youtube' || payload.platform === 'twitch'") &&
   app.includes('refreshLocalProviderAuth') &&
   app.includes('plugin.signOut({ localOnly: true })') &&
   app.includes('if (!options.localOnly)') &&

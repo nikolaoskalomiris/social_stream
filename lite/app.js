@@ -2033,7 +2033,9 @@ function handleRelayControl(payload) {
   }
 
   if (payload.action === 'auth-updated' && providerRuntimeOwned && payload.senderId !== providerRuntimeOwnerId) {
-    void refreshLocalProviderAuth();
+    if (payload.platform === 'youtube' || payload.platform === 'twitch') {
+      void refreshLocalProviderAuth(payload.platform);
+    }
   }
 }
 
@@ -2131,38 +2133,36 @@ function initChatComposer() {
   });
 }
 
-async function refreshLocalProviderAuth() {
-  const youtubePlugin = pluginMap.get('youtube');
-  if (youtubePlugin && typeof youtubePlugin.restoreLocalAuth === 'function') {
-    await youtubePlugin.restoreLocalAuth();
-  }
-  const twitchPlugin = pluginMap.get('twitch');
-  if (twitchPlugin && typeof twitchPlugin.restoreLocalAuth === 'function') {
-    await twitchPlugin.restoreLocalAuth();
-  }
-  // An expired credential may have left a connector in an error/waiting state.
-  // A fresh local OAuth session should make it eligible for the normal session
-  // auto-connect path again, without disturbing an active connection.
-  plugins.forEach(plugin => {
+async function refreshLocalProviderAuth(platform) {
+  const targets = platform === 'youtube'
+    ? [pluginMap.get('youtube')]
+    : (platform === 'twitch' ? [pluginMap.get('twitch')] : []);
+  for (const plugin of targets) {
+    if (!plugin || typeof plugin.restoreLocalAuth !== 'function') continue;
+    await plugin.restoreLocalAuth();
+    // An expired credential may have left this connector in an error/waiting
+    // state. Reset only the updated provider; do not restart unrelated sources.
     if (!['idle', 'connected', 'connecting'].includes(plugin.state)) {
       plugin.setState('idle');
     }
-  });
-  if (providerRuntimeOwned && messenger.getSessionId()) {
-    notifyPluginsOfSession(messenger.getSessionId());
+    if (providerRuntimeOwned && messenger.getSessionId() && plugin.state !== 'connected' && plugin.state !== 'connecting') {
+      plugin.handleSessionStarted(messenger.getSessionId());
+    }
   }
 }
 
-async function notifyProviderAuthUpdated() {
+async function notifyProviderAuthUpdated(platform) {
+  if (platform !== 'youtube' && platform !== 'twitch') return;
   if (providerRuntimeOwned) {
-    await refreshLocalProviderAuth();
+    await refreshLocalProviderAuth(platform);
     return;
   }
   await localChatRelay.publish({
     type: 'sor-control',
     action: 'auth-updated',
+    platform,
     senderId: providerRuntimeOwnerId,
-    id: `auth-updated-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    id: `auth-updated-${platform}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
     timestamp: Date.now()
   });
 }
@@ -2368,7 +2368,7 @@ async function processOAuthCallback(pluginMap) {
     localAuthUrl.searchParams.delete('youtube_local_auth');
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     updateSessionStatus('YouTube authorization completed.', 'success');
-    await notifyProviderAuthUpdated();
+    await notifyProviderAuthUpdated('youtube');
     return;
   }
 
@@ -2380,7 +2380,7 @@ async function processOAuthCallback(pluginMap) {
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     if (result === 'complete') {
       updateSessionStatus('Twitch authorization completed.', 'success');
-      await notifyProviderAuthUpdated();
+      await notifyProviderAuthUpdated('twitch');
     } else {
       updateSessionStatus(message ? `Twitch authorization failed: ${message}` : 'Twitch authorization failed. Start sign-in again from SoR CAPTURE.', 'warn');
     }
