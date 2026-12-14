@@ -74,12 +74,27 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         if (this.state !== 'connected') {
           return;
         }
-        if (Number(error?.status) === 403) {
+        if (
+          Number(error?.status) === 403 ||
+          this.isStreamingLiveChatNotFound(error)
+        ) {
           void this.handleStreamingForbidden(error);
           return;
         }
         this.reportError(error);
       });
+  }
+
+  isStreamingLiveChatNotFound(error) {
+    if (Number(error?.status) !== 404) {
+      return false;
+    }
+    const reasons = [
+      error?.reason,
+      error?.code,
+      error?.detail?.error?.errors?.[0]?.reason
+    ].filter(value => typeof value === 'string').map(value => value.toLowerCase());
+    return reasons.includes('livechatnotfound');
   }
 
   async handleStreamingForbidden(error) {
@@ -203,6 +218,13 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         const reason = error.detail?.error?.errors?.[0]?.reason || error.reason || error.code;
         const terminalAuthFailure = error.code === 'TOKEN_REFRESH_FAILED' ||
           error.code === 'TOKEN_PROVIDER_ERROR' || error.code === 'LOCAL_AUTH_ERROR';
+        // streamList can reject a chat ID that remains readable through the
+        // ordinary liveChatMessages.list endpoint. Probe REST before treating
+        // this stream-only 404 as an ended broadcast.
+        if (this.isStreamingLiveChatNotFound(error)) {
+          void this.handleStreamingForbidden(error);
+          return;
+        }
         if (this.isLiveChatInactiveError(error) && this.beginLiveChatRecovery({ reason: error })) {
           return;
         }
