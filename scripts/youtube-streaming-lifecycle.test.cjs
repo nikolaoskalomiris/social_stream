@@ -553,3 +553,132 @@ test('YouTube Streaming API preserves HTTP 403 live-chat error reasons', async (
     client.stop();
   }
 });
+
+
+test('YouTube Streaming API treats offlineAt as a terminal live-stream signal', async () => {
+  const source = read('providers/youtube/liveChat.js');
+  const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
+  const { createYouTubeLiveChat } = await import(moduleUrl);
+  const errors = [];
+  const offlineAt = '2026-12-14T12:34:56.000Z';
+  const encodedPayload = new TextEncoder().encode(JSON.stringify({
+    kind: 'youtube#liveChatMessageListResponse',
+    offlineAt,
+    nextPageToken: 'offline-page-token',
+    items: []
+  }));
+  const reader = {
+    async read() {
+      return { value: encodedPayload, done: false };
+    },
+    releaseLock() {}
+  };
+  const client = createYouTubeLiveChat({
+    mode: 'stream',
+    retry: { minDelayMs: 5, maxDelayMs: 5, factor: 1 },
+    tokenProvider: async () => ({ accessToken: 'fixture-token' }),
+    fetchImplementation: async () => ({
+      ok: true,
+      status: 200,
+      body: { getReader: () => reader }
+    }),
+    abortControllerFactory: () => new AbortController()
+  });
+  client.on('error', error => errors.push(error));
+
+  try {
+    await client.start({ chatId: 'fixture-chat' });
+
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].code, 'liveStreamOffline');
+    assert.equal(errors[0].reason, 'liveStreamOffline');
+    assert.equal(errors[0].offlineAt, offlineAt);
+    assert.equal(client.getState().status, 'error');
+    assert.equal(client.getState().pageToken, 'offline-page-token',
+      'The final response cursor is retained until the adapter stops the ended stream.');
+  } finally {
+    client.stop();
+  }
+});
+
+test('YouTube Streaming API routes liveStreamOffline into broadcast recovery', async () => {
+  const handlers = new Map();
+  let recoveryReason = null;
+  let clientStops = 0;
+  const client = {
+    on(event, handler) {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    stop() {
+      clientStops++;
+    },
+    start() {
+      return Promise.resolve();
+    },
+    getState() {
+      return { pageToken: null };
+    }
+  };
+
+  class YoutubePlugin {
+    constructor() {
+      this.state = 'idle';
+      this.liveChatId = 'fixture-chat';
+      this.liveChatSetupGeneration = 3;
+      this.token = { accessToken: 'fixture-token' };
+      this.debug = false;
+    }
+    stopListening() {}
+    isTokenValid() { return true; }
+    isLiveChatInactiveError(error) {
+      const reason = String(error?.reason || error?.code || '').toLowerCase();
+      return [
+        'livechatended',
+        'livechatdisabled',
+        'livechatnotfound',
+        'livechatinactive',
+        'livestreamoffline'
+      ].includes(reason);
+    }
+    beginLiveChatRecovery({ reason } = {}) {
+      recoveryReason = reason || null;
+      this.stopListening();
+      this.state = 'connecting';
+      return true;
+    }
+    stopSubscriberWatcher() {}
+    reportError(error) { this.lastError = error; }
+    log() {}
+    debugLog() {}
+  }
+
+  const context = vm.createContext({
+    console,
+    YoutubePlugin,
+    createYouTubeLiveChat() { return client; },
+    YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
+    YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
+  });
+  const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
+    .replace(/^import[\\s\\S]*?;\\s*/gm, '')
+    .replace(/^export\\s+/gm, '');
+  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+
+  const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
+  plugin.state = 'connected';
+  plugin.startListening();
+  handlers.get('error')({
+    code: 'liveStreamOffline',
+    reason: 'liveStreamOffline',
+    offlineAt: '2026-12-14T12:34:56.000Z',
+    message: 'The YouTube livestream went offline.'
+  });
+
+  assert.equal(recoveryReason?.code, 'liveStreamOffline');
+  assert.equal(plugin.state, 'connecting');
+  assert.equal(plugin.lastError, undefined,
+    'An offline lifecycle signal must enter broadcast recovery rather than surface as a terminal plugin error.');
+  assert.ok(clientStops > 0,
+    'The old streaming reader must stop before broadcast discovery retries.');
+});
