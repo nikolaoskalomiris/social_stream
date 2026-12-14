@@ -265,6 +265,50 @@ async function reservePort() {
       const storedChatEmoteContext = storedChatPlugin.buildEmoteContext();
       window.fetch = fetchBeforeStoredChat;
 
+      // The settings control mirrors the auto-discovered ID. It must not turn
+      // that value into a user-pinned ID and bypass stale-chat validation.
+      const mirroredAutoChat = makePlugin();
+      mirroredAutoChat.state = 'connecting';
+      mirroredAutoChat.liveChatId = 'fixture-stale-auto-chat';
+      mirroredAutoChat.chatIdSource = 'auto';
+      mirroredAutoChat.chatIdInput = { value: 'fixture-stale-auto-chat' };
+      let mirroredAutoValidationCalls = 0;
+      let mirroredAutoListenerStarts = 0;
+      let mirroredAutoWaitCount = 0;
+      mirroredAutoChat.isLiveChatIdActive = async chatId => {
+        assert.equal(chatId, 'fixture-stale-auto-chat');
+        mirroredAutoValidationCalls += 1;
+        return false;
+      };
+      mirroredAutoChat.waitForBroadcast = () => {
+        mirroredAutoWaitCount += 1;
+        mirroredAutoChat.state = 'waiting';
+      };
+      mirroredAutoChat.startListening = () => { mirroredAutoListenerStarts += 1; };
+      mirroredAutoChat.startSubscriberWatcher = () => {};
+      mirroredAutoChat.prepareEmotesForChannel = async () => {};
+      const fetchBeforeMirroredAuto = window.fetch;
+      window.fetch = async input => {
+        const requestUrl = typeof input === 'string' ? input : input.url;
+        if (!requestUrl.startsWith('https://www.googleapis.com/youtube/v3/liveBroadcasts?')) {
+          throw new Error(`Unexpected mirrored-auto fixture request: ${requestUrl}`);
+        }
+        return new Response(JSON.stringify({ items: [] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      };
+      await mirroredAutoChat.setupLiveChat();
+      const mirroredAutoStaleResult = {
+        state: mirroredAutoChat.state,
+        validationCalls: mirroredAutoValidationCalls,
+        waitCount: mirroredAutoWaitCount,
+        listenerStarts: mirroredAutoListenerStarts,
+        clearedLiveChatId: mirroredAutoChat.liveChatId === '',
+        clearedInputValue: mirroredAutoChat.chatIdInput.value === ''
+      };
+      window.fetch = fetchBeforeMirroredAuto;
+
       const rateLimitIsTransient = poll.isTransientApiError(
         poll.createApiError({
           error: { message: 'Too many requests.', errors: [{ reason: 'rateLimitExceeded' }] }
@@ -383,6 +427,7 @@ async function reservePort() {
         genericForbiddenNotAssumedEnded,
         storedChatResolution,
         storedChatEmoteContext,
+        mirroredAutoStaleResult,
         subscriberBaseline,
         subscriberIncrement,
         staleSubscriberResult
@@ -460,6 +505,14 @@ async function reservePort() {
     assert.equal(result.storedChatEmoteContext.videoId, 'dQw4w9WgXcQ',
       'A reconnect from a persisted live-chat ID must recover the broadcast video ID for dynamic emote discovery');
     assert.equal(result.storedChatEmoteContext.channelId, 'UC-stored-chat-fixture');
+    assert.deepEqual(result.mirroredAutoStaleResult, {
+      state: 'waiting',
+      validationCalls: 1,
+      waitCount: 1,
+      listenerStarts: 0,
+      clearedLiveChatId: true,
+      clearedInputValue: true
+    }, 'A settings field mirroring an automatic stale chat ID must be validated, cleared, and return to broadcast waiting');
     assert.deepEqual(result.subscriberBaseline, {
       initialized: true,
       cachedCount: 2,
