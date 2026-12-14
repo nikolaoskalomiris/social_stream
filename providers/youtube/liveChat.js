@@ -413,15 +413,21 @@ export function createYouTubeLiveChat(options = {}) {
         statusText: res.statusText,
         error: errBody?.error?.message || errBody
       });
+      const apiError = errBody?.error || {};
+      const apiReason = Array.isArray(apiError.errors)
+        ? (apiError.errors.find(entry => typeof entry?.reason === 'string')?.reason || '')
+        : '';
+      const apiMessage = typeof apiError.message === 'string' ? apiError.message.trim() : '';
+      const reasonSuffix = apiReason ? ` · ${apiReason}` : '';
+      const messageSuffix = apiMessage ? `: ${apiMessage.slice(0, 240)}` : '';
       const error = new Error(
-        `YouTube live chat stream failed (${res.status} ${res.statusText || ''})`.trim()
+        `YouTube live chat stream failed (${res.status} ${res.statusText || ''}${reasonSuffix})${messageSuffix}`.trim()
       );
       error.status = res.status;
       error.detail = errBody;
-      if (errBody?.error?.status) {
-        error.code = errBody.error.status;
-      } else if (errBody?.error?.errors && errBody.error.errors.length) {
-        error.code = errBody.error.errors[0].reason;
+      if (apiReason || apiError.status) {
+        error.code = apiReason || apiError.status;
+        error.reason = apiReason || apiError.status;
       }
       throw error;
     }
