@@ -1817,7 +1817,8 @@ function applyActivityPopoutLayout() {
     heading.hidden = true;
     heading.setAttribute('aria-hidden', 'true');
   }
-  if (elements.chatComposer) elements.chatComposer.hidden = false;
+  const chatComposer = document.getElementById('chat-composer');
+  if (chatComposer) chatComposer.hidden = false;
 
   const relayStatus = document.getElementById('chat-relay-status');
   if (relayStatus) {
