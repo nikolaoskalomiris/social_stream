@@ -435,11 +435,18 @@ test('YouTube Streaming API preserves HTTP 403 live-chat error reasons', async (
   });
   client.on('error', error => errors.push(error));
 
-  await assert.rejects(client.start({ chatId: 'fixture-chat' }), /liveChatEnded/);
-  assert.equal(errors.length, 1);
-  assert.equal(errors[0].status, 403);
-  assert.equal(errors[0].code, 'liveChatEnded');
-  assert.equal(errors[0].reason, 'liveChatEnded');
-  assert.match(errors[0].message, /no longer live/i);
-  client.stop();
+  try {
+    // Stream transport errors are emitted and handled internally; start()
+    // resolves after scheduling its retry rather than rejecting the promise.
+    await client.start({ chatId: 'fixture-chat' });
+
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].status, 403);
+    assert.equal(errors[0].code, 'liveChatEnded');
+    assert.equal(errors[0].reason, 'liveChatEnded');
+    assert.match(errors[0].message, /no longer live/i);
+  } finally {
+    // Always clear the retry timer, including when an assertion fails.
+    client.stop();
+  }
 });
