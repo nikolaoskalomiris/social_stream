@@ -139,6 +139,36 @@ async function reservePort() {
         window.clearTimeout = originalClearTimeout;
       }
 
+      const storedChatPlugin = makePlugin();
+      storedChatPlugin.state = 'connected';
+      storedChatPlugin.liveChatId = 'fixture-stored-live-chat-id';
+      storedChatPlugin.chatIdSource = 'auto';
+      storedChatPlugin.isLiveChatIdActive = async () => true;
+      const fetchBeforeStoredChat = window.fetch;
+      window.fetch = async input => {
+        const requestUrl = typeof input === 'string' ? input : input.url;
+        if (!requestUrl.startsWith('https://www.googleapis.com/youtube/v3/liveBroadcasts?')) {
+          throw new Error(`Unexpected fixture request: ${requestUrl}`);
+        }
+        return new Response(JSON.stringify({ items: [{
+          id: 'dQw4w9WgXcQ',
+          snippet: {
+            title: 'Stored Chat Fixture',
+            liveChatId: 'fixture-stored-live-chat-id',
+            channelId: 'UC-stored-chat-fixture',
+            channelTitle: 'Stored Chat Channel',
+            thumbnails: { default: { url: 'https://example.test/channel.png' } }
+          },
+          status: { lifeCycleStatus: 'live' }
+        }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      };
+      const storedChatResolution = await storedChatPlugin.resolveLiveChatId();
+      const storedChatEmoteContext = storedChatPlugin.buildEmoteContext();
+      window.fetch = fetchBeforeStoredChat;
+
       const rateLimitIsTransient = poll.isTransientApiError(
         poll.createApiError({
           error: { message: 'Too many requests.', errors: [{ reason: 'rateLimitExceeded' }] }
@@ -231,6 +261,8 @@ async function reservePort() {
         pollSnapshot,
         rateLimitIsTransient,
         quotaIsNotTransient,
+        storedChatResolution,
+        storedChatEmoteContext,
         subscriberBaseline,
         subscriberIncrement,
         staleSubscriberResult
@@ -269,6 +301,13 @@ async function reservePort() {
       'YouTube rateLimitExceeded errors must be retried');
     assert.equal(result.quotaIsNotTransient, false,
       'Daily quota exhaustion must not enter the transient retry loop');
+    assert.deepEqual(result.storedChatResolution, {
+      id: 'fixture-stored-live-chat-id',
+      source: 'auto'
+    }, 'A persisted live-chat ID must continue connecting directly');
+    assert.equal(result.storedChatEmoteContext.videoId, 'dQw4w9WgXcQ',
+      'A reconnect from a persisted live-chat ID must recover the broadcast video ID for dynamic emote discovery');
+    assert.equal(result.storedChatEmoteContext.channelId, 'UC-stored-chat-fixture');
     assert.deepEqual(result.subscriberBaseline, {
       initialized: true,
       cachedCount: 2,
