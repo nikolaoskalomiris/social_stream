@@ -139,6 +139,97 @@ async function reservePort() {
         window.clearTimeout = originalClearTimeout;
       }
 
+      const offlineAt = '2026-12-14T20:00:00.000Z';
+      const offlinePoll = makePlugin();
+      offlinePoll.state = 'connected';
+      offlinePoll.liveChatId = 'fixture-offline-chat';
+      let offlineRecovery = null;
+      offlinePoll.beginLiveChatRecovery = ({ reason } = {}) => {
+        offlineRecovery = {
+          reason: reason?.reason || '',
+          offlineAt: reason?.offlineAt || ''
+        };
+        return true;
+      };
+      window.fetch = async () => new Response(JSON.stringify({
+        items: [],
+        nextPageToken: 'offline-page-token',
+        pollingIntervalMillis: 5000,
+        offlineAt
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+      await offlinePoll.pollChat();
+      const offlineRecoverySnapshot = offlineRecovery;
+
+      const offlineProbe = makePlugin();
+      window.fetch = async () => new Response(JSON.stringify({
+        offlineAt
+      }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+      const offlineChatIsActive = await offlineProbe.isLiveChatIdActive('fixture-offline-chat');
+      window.fetch = originalFetch;
+
+      const waitingOnOldChat = makePlugin();
+      waitingOnOldChat.state = 'connecting';
+      waitingOnOldChat.unavailableLiveChatId = 'fixture-old-chat';
+      waitingOnOldChat.resolveLiveChatId = async () => ({ id: 'fixture-old-chat', source: 'auto' });
+      waitingOnOldChat.isLiveChatIdActive = async () => false;
+      let oldChatWaitCount = 0;
+      let oldChatListenerStarts = 0;
+      waitingOnOldChat.waitForBroadcast = () => {
+        oldChatWaitCount += 1;
+        waitingOnOldChat.state = 'waiting';
+      };
+      waitingOnOldChat.startListening = () => { oldChatListenerStarts += 1; };
+      waitingOnOldChat.startSubscriberWatcher = () => {};
+      waitingOnOldChat.prepareEmotesForChannel = async () => {};
+      await waitingOnOldChat.setupLiveChat();
+      const oldChatStillOfflineWaits = {
+        state: waitingOnOldChat.state,
+        waitCount: oldChatWaitCount,
+        listenerStarts: oldChatListenerStarts,
+        blockedChatIdRetained: waitingOnOldChat.unavailableLiveChatId
+      };
+
+      const resumedSameChat = makePlugin();
+      resumedSameChat.state = 'connecting';
+      resumedSameChat.unavailableLiveChatId = 'fixture-old-chat';
+      resumedSameChat.resolveLiveChatId = async () => ({ id: 'fixture-old-chat', source: 'auto' });
+      resumedSameChat.isLiveChatIdActive = async () => true;
+      let sameChatListenerStarts = 0;
+      resumedSameChat.startListening = () => { sameChatListenerStarts += 1; };
+      resumedSameChat.startSubscriberWatcher = () => {};
+      resumedSameChat.prepareEmotesForChannel = async () => {};
+      await resumedSameChat.setupLiveChat();
+      const sameChatResumeStarts = {
+        state: resumedSameChat.state,
+        listenerStarts: sameChatListenerStarts,
+        blockedChatIdCleared: resumedSameChat.unavailableLiveChatId === ''
+      };
+
+      const newBroadcastChat = makePlugin();
+      newBroadcastChat.state = 'connecting';
+      newBroadcastChat.unavailableLiveChatId = 'fixture-old-chat';
+      newBroadcastChat.resolveLiveChatId = async () => ({ id: 'fixture-new-chat', source: 'auto' });
+      newBroadcastChat.isLiveChatIdActive = async () => {
+        throw new Error('A different broadcast chat ID must not be checked as the unavailable old ID.');
+      };
+      let newBroadcastListenerStarts = 0;
+      newBroadcastChat.startListening = () => { newBroadcastListenerStarts += 1; };
+      newBroadcastChat.startSubscriberWatcher = () => {};
+      newBroadcastChat.prepareEmotesForChannel = async () => {};
+      await newBroadcastChat.setupLiveChat();
+      const newBroadcastStarts = {
+        state: newBroadcastChat.state,
+        liveChatId: newBroadcastChat.liveChatId,
+        listenerStarts: newBroadcastListenerStarts,
+        blockedChatIdCleared: newBroadcastChat.unavailableLiveChatId === ''
+      };
+
       const storedChatPlugin = makePlugin();
       storedChatPlugin.state = 'connected';
       storedChatPlugin.liveChatId = 'fixture-stored-live-chat-id';
@@ -259,6 +350,11 @@ async function reservePort() {
         discoveryStateAfterRecovery: discovery.state,
         discoveryRetryAttemptAfterRecovery: discovery.broadcastDiscoveryRetryAttempt,
         pollSnapshot,
+        offlineRecoverySnapshot,
+        offlineChatIsActive,
+        oldChatStillOfflineWaits,
+        sameChatResumeStarts,
+        newBroadcastStarts,
         rateLimitIsTransient,
         quotaIsNotTransient,
         storedChatResolution,
@@ -297,6 +393,30 @@ async function reservePort() {
     assert.equal(result.pollSnapshot.normalPollDelay, 8000,
       'Successful polling must continue to honor YouTube pollingIntervalMillis unchanged');
     assert.equal(result.pollSnapshot.reportedErrors, 0);
+    assert.deepEqual(result.offlineRecoverySnapshot, {
+      reason: 'liveStreamOffline',
+      offlineAt: '2026-12-14T20:00:00.000Z'
+    }, 'A successful messages.list response with offlineAt must start live-chat recovery');
+    assert.equal(result.offlineChatIsActive, false,
+      'A successful messages.list response is not active while offlineAt is present');
+    assert.deepEqual(result.oldChatStillOfflineWaits, {
+      state: 'waiting',
+      waitCount: 1,
+      listenerStarts: 0,
+      blockedChatIdRetained: 'fixture-old-chat'
+    }, 'Recovery must not immediately reconnect to the same still-offline chat ID');
+    assert.deepEqual(result.sameChatResumeStarts, {
+      state: 'connected',
+      listenerStarts: 1,
+      blockedChatIdCleared: true
+    }, 'The original chat ID must reconnect once the same broadcast resumes');
+    assert.deepEqual(result.newBroadcastStarts, {
+      state: 'connected',
+      liveChatId: 'fixture-new-chat',
+      listenerStarts: 1,
+      blockedChatIdCleared: true
+    }, 'A different chat ID from a restarted broadcast must be accepted immediately');
+
     assert.equal(result.rateLimitIsTransient, true,
       'YouTube rateLimitExceeded errors must be retried');
     assert.equal(result.quotaIsNotTransient, false,
