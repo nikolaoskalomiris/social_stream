@@ -1,5 +1,9 @@
 import { DockMessenger } from './utils/dockMessenger.js';
 import { LocalChatRelay } from './utils/localChatRelay.js';
+import {
+  createProviderRuntimeStatusPayload,
+  applyProviderRuntimeStatus
+} from './utils/providerRuntimeStatus.js';
 import { storage } from './utils/storage.js';
 import { randomSessionId, formatTime, safeHtml } from './utils/helpers.js';
 import { EmoteManager } from './utils/emoteManager.js';
@@ -252,6 +256,55 @@ async function claimProviderRuntimeLease() {
   }
 }
 
+function publishProviderRuntimeStatus(platform, state, meta = null) {
+  if (!providerRuntimeOwned) return;
+  const payload = createProviderRuntimeStatusPayload({
+    senderId: providerRuntimeOwnerId,
+    platform,
+    state,
+    meta,
+    timestamp: Date.now()
+  });
+  if (payload) void localChatRelay.publish(payload);
+}
+
+function publishProviderRuntimeStateSnapshot() {
+  if (!providerRuntimeOwned) return;
+  ['youtube', 'twitch'].forEach(platform => {
+    const plugin = pluginMap.get(platform);
+    if (plugin) publishProviderRuntimeStatus(platform, plugin.state, plugin.stateMeta);
+  });
+}
+
+function requestProviderRuntimeStateSnapshot() {
+  if (
+    isStandaloneOverlay ||
+    isActivityPopoutView ||
+    providerRuntimeOwned ||
+    !messenger.getSessionId()
+  ) {
+    return;
+  }
+  void localChatRelay.publish({
+    type: 'sor-control',
+    action: 'provider-state-request',
+    senderId: providerRuntimeOwnerId,
+    timestamp: Date.now()
+  });
+}
+
+function handleProviderStatusChange({ kind = 'debug', plugin, state, meta }) {
+  addActivity({
+    kind,
+    plugin,
+    message: `Status changed: ${state}`,
+    timestamp: Date.now()
+  });
+  if (providerRuntimeOwned && (plugin === 'youtube' || plugin === 'twitch')) {
+    publishProviderRuntimeStatus(plugin, state, meta);
+  }
+}
+
 function releaseProviderRuntimeLease() {
   if (getProviderRuntimeLease()?.ownerId === providerRuntimeOwnerId) storage.remove(providerRuntimeLeaseKey);
   providerRuntimeOwned = false;
@@ -271,7 +324,15 @@ function startProviderRuntimeLeaseMonitor() {
       return;
     }
     if (!current || current.expiresAt <= Date.now()) {
-      if (await claimProviderRuntimeLease() && messenger.getSessionId()) notifyPluginsOfSession(messenger.getSessionId());
+      if (await claimProviderRuntimeLease() && messenger.getSessionId()) {
+        notifyPluginsOfSession(messenger.getSessionId());
+        publishProviderRuntimeStateSnapshot();
+      }
+    } else if (!providerRuntimeOwned) {
+      // The other dock may own the providers. Re-request a status snapshot
+      // until the owner's relay is available; ongoing transitions arrive
+      // through provider-state messages.
+      requestProviderRuntimeStateSnapshot();
     }
   }, providerRuntimeLeaseHeartbeatMs);
 }
@@ -865,6 +926,11 @@ function startSession(sessionId) {
 
   if (sessionChanged) {
     notifyPluginsOfSession(value);
+  }
+  if (providerRuntimeOwned) {
+    publishProviderRuntimeStateSnapshot();
+  } else {
+    requestProviderRuntimeStateSnapshot();
   }
 }
 
@@ -2024,6 +2090,23 @@ function collectRelayPayloads(input) {
 
 function handleRelayControl(payload) {
   if (!payload || payload.type !== 'sor-control') return;
+  if (payload.action === 'provider-state-request') {
+    if (providerRuntimeOwned && payload.senderId !== providerRuntimeOwnerId) {
+      publishProviderRuntimeStateSnapshot();
+    }
+    return;
+  }
+  if (payload.action === 'provider-state') {
+    const expectedOwnerId = getProviderRuntimeLease()?.ownerId || '';
+    if (payload.senderId !== expectedOwnerId || providerRuntimeOwned) return;
+    const plugin = pluginMap.get(payload.platform);
+    applyProviderRuntimeStatus(plugin, payload, {
+      expectedSenderId: expectedOwnerId,
+      isOwner: providerRuntimeOwned,
+      isActivityPopoutView
+    });
+    return;
+  }
   if (payload.action === 'activity-log') {
     const entry = payload.entry;
     if (!isActivityPopoutView &&
@@ -2311,7 +2394,7 @@ function createYoutubePluginInstance(useStreaming) {
     icon: '../sources/images/youtube.png',
     debug: debugEnabled,
     onActivity: addActivity,
-    onStatus: ({ kind = 'debug', plugin, state }) => addActivity({ kind, plugin, message: `Status changed: ${state}`, timestamp: Date.now() }),
+    onStatus: handleProviderStatusChange,
     autoConnect: true,
     controls: { connect: true, disconnect: true },
     useStreaming,
@@ -2614,7 +2697,7 @@ async function init() {
         icon: '../sources/images/twitch.png',
         debug: debugEnabled,
         onActivity: addActivity,
-        onStatus: ({ kind = 'debug', plugin, state }) => addActivity({ kind, plugin, message: `Status changed: ${state}`, timestamp: Date.now() }),
+        onStatus: handleProviderStatusChange,
         autoConnect: true,
         controls: { connect: true, disconnect: true }
       }),
