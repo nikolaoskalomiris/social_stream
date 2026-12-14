@@ -661,9 +661,9 @@ test('YouTube Streaming API routes liveStreamOffline into broadcast recovery', a
     YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
   });
   const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
-    .replace(/^import[\\s\\S]*?;\\s*/gm, '')
-    .replace(/^export\\s+/gm, '');
-  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replace(/^export\s+/gm, '');
+  vm.runInContext(`${adapterSource}\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
 
   const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
   plugin.state = 'connected';
