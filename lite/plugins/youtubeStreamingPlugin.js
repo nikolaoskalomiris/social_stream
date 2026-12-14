@@ -26,7 +26,7 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     this.streamClientDisposers = [];
     this.streamDeliveryGeneration = 0;
     this.streamingFallbackToPolling = false;
-    this.streamForbiddenProbeInFlight = false;
+    this.streamAccessProbeInFlight = false;
   }
 
   disable() {
@@ -78,7 +78,7 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
           Number(error?.status) === 403 ||
           this.isStreamingLiveChatNotFound(error)
         ) {
-          void this.handleStreamingForbidden(error);
+          void this.handleStreamingAccessFailure(error);
           return;
         }
         this.reportError(error);
@@ -97,12 +97,12 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
     return reasons.includes('livechatnotfound');
   }
 
-  async handleStreamingForbidden(error) {
-    if (this.streamForbiddenProbeInFlight || this.state !== 'connected') {
+  async handleStreamingAccessFailure(error) {
+    if (this.streamAccessProbeInFlight || this.state !== 'connected') {
       return;
     }
 
-    this.streamForbiddenProbeInFlight = true;
+    this.streamAccessProbeInFlight = true;
     const setupGeneration = this.liveChatSetupGeneration;
     const chatId = this.liveChatId;
     // Stop the stream client before probing so its own retry timer cannot
@@ -131,7 +131,7 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
       // browser/network environment even though liveChatMessages.list works.
       // Keep the source connected and use the supported REST polling path.
       this.streamingFallbackToPolling = true;
-      this.log('YouTube Streaming API returned 403, but the live chat is active. Falling back to regular YouTube chat polling.', {
+      this.log(`YouTube Streaming API returned HTTP ${Number(error?.status) || 403}, but the live chat is active. Falling back to regular YouTube chat polling.`, {
         status: Number(error?.status) || 403,
         reason: error?.detail?.error?.errors?.[0]?.reason || error?.code || null
       }, { kind: 'warn' });
@@ -140,13 +140,13 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
       if (setupGeneration !== this.liveChatSetupGeneration || this.state !== 'connected') {
         return;
       }
-      this.debugLog('Could not verify the active YouTube chat after a Streaming API 403.', {
+      this.debugLog('Could not verify the active YouTube chat after a Streaming API access failure.', {
         error: probeError?.message || String(probeError)
       });
       this.stopSubscriberWatcher();
       this.reportError(error);
     } finally {
-      this.streamForbiddenProbeInFlight = false;
+      this.streamAccessProbeInFlight = false;
     }
   }
 
@@ -222,7 +222,7 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
         // ordinary liveChatMessages.list endpoint. Probe REST before treating
         // this stream-only 404 as an ended broadcast.
         if (this.isStreamingLiveChatNotFound(error)) {
-          void this.handleStreamingForbidden(error);
+          void this.handleStreamingAccessFailure(error);
           return;
         }
         if (this.isLiveChatInactiveError(error) && this.beginLiveChatRecovery({ reason: error })) {
@@ -238,7 +238,7 @@ export class YoutubeStreamingPlugin extends YoutubePlugin {
           return;
         }
         if (Number(error.status) === 403) {
-          void this.handleStreamingForbidden(error);
+          void this.handleStreamingAccessFailure(error);
           return;
         }
         this.stopListening();
