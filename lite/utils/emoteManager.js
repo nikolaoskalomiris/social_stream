@@ -3,6 +3,7 @@ import { YOUTUBE_LIVE_CHAT_EMOTES } from './youtubeLiveChatEmotes.js';
 const CHANNEL_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const GLOBAL_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
 const YOUTUBE_NATIVE_CACHE_TTL_MS = 15 * 60 * 1000; // refreshed per active broadcast
+const YOUTUBE_NATIVE_FAILURE_RETRY_MS = 90 * 1000;
 const TOKEN_REGEX = /(?<=^|\s)(\S+?)(?=$|\s)/g;
 
 function escapeAttribute(value) {
@@ -235,6 +236,7 @@ export class EmoteManager {
     this.globalPromises = new Map();
     this.youtubeNativeCache = new Map();
     this.youtubeNativePromises = new Map();
+    this.youtubeNativeFailures = new Map();
   }
 
   buildChannelKey(context = {}) {
@@ -307,6 +309,11 @@ export class EmoteManager {
     if (cached && now - cached.timestamp < YOUTUBE_NATIVE_CACHE_TTL_MS) {
       return cached.map;
     }
+    const failed = this.youtubeNativeFailures.get(key);
+    if (failed && now - failed.timestamp < YOUTUBE_NATIVE_FAILURE_RETRY_MS) {
+      return null;
+    }
+    if (failed) this.youtubeNativeFailures.delete(key);
     if (this.youtubeNativePromises.has(key)) {
       return this.youtubeNativePromises.get(key);
     }
@@ -332,7 +339,15 @@ export class EmoteManager {
           throw new Error('YouTube did not return any usable native emote shortcuts.');
         }
         this.youtubeNativeCache.set(key, { map: validated, timestamp: Date.now() });
+        this.youtubeNativeFailures.delete(key);
         return validated;
+      })
+      .catch(error => {
+        this.youtubeNativeFailures.set(key, {
+          timestamp: Date.now(),
+          message: error?.message || String(error)
+        });
+        throw error;
       })
       .finally(() => {
         this.youtubeNativePromises.delete(key);
