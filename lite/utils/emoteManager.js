@@ -173,7 +173,7 @@ function replaceYouTubeShortcodesWithImages(message) {
   const nodes = [];
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (node.parentElement && !node.parentElement.closest('script, style, textarea')) {
+    if (!node.parentElement || !node.parentElement.closest('script, style, textarea')) {
       nodes.push(node);
     }
   }
@@ -184,6 +184,7 @@ function replaceYouTubeShortcodesWithImages(message) {
     const pattern = /:[a-z0-9_-]+:/gi;
     const fragment = document.createDocumentFragment();
     let cursor = 0;
+    let nodeChanged = false;
     let match;
 
     while ((match = pattern.exec(text))) {
@@ -203,9 +204,10 @@ function replaceYouTubeShortcodesWithImages(message) {
       fragment.appendChild(image);
       cursor = pattern.lastIndex;
       changed = true;
+      nodeChanged = true;
     }
 
-    if (changed && cursor > 0) {
+    if (nodeChanged && cursor > 0) {
       if (cursor < text.length) fragment.appendChild(document.createTextNode(text.slice(cursor)));
       node.replaceWith(fragment);
     }

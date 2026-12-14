@@ -162,6 +162,10 @@ async function waitForServer(origin, child, output) {
       Array.from(document.querySelectorAll('#activity-log .activity-item__name'))
         .some(node => node.textContent === 'Fixture follower'));
 
+    await capture.locator('#activity-clear').click();
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
     await capture.locator('#session-test').waitFor({ state: 'visible' });
     await capture.locator('#session-test').click();
 
