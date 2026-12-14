@@ -83,7 +83,7 @@ function isYouTubeImageUrl(value) {
   try {
     const url = new URL(value.startsWith('//') ? `https:${value}` : value);
     return url.protocol === 'https:' &&
-      (url.hostname.endsWith('.ggpht.com') || url.hostname.endsWith('.googleusercontent.com'));
+      (url.hostname === 'www.gstatic.com' || url.hostname.endsWith('.ggpht.com') || url.hostname.endsWith('.googleusercontent.com'));
   } catch (_) {
     return false;
   }
