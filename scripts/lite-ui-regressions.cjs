@@ -90,6 +90,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'Ordinary Twitch messages must not render an unnecessary Chat event chip');
   assert.ok(appSource.includes('heading.hidden = true') && appSource.includes('a.entry.timestamp - b.entry.timestamp'),
     'The SoR CHAT view must replace its heading with relay status and sort by source message timestamps');
+  assert.doesNotMatch(appSource, /activity-status__detail|JSON\.stringify\(entry\.detail/,
+    'Normal Capture activity must not append raw JSON detail blocks');
   assert.ok(indexSource.includes('id="chat-composer"') && indexSource.includes('id="chat-emoji-picker"'),
     'SoR CHAT must include the creator composer and Unicode emoji picker');
   assert.ok(appSource.includes("const explicitSessionId = (url.searchParams.get('session') || '').trim();") &&

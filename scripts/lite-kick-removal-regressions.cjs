@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
-const BUILD_ID = 'sor-20261214-kick-removal-2';
+const BUILD_ID = 'sor-20261214-chat-workflow-1';
 
 function isKickRequest(requestUrl) {
   let parsed;
