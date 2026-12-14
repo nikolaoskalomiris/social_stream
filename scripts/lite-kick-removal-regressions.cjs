@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const { chromium } = require('playwright');
 const { startStaticServer } = require('./playwright-static-server.cjs');
 
-const BUILD_ID = 'sor-20261214-chat-workflow-1';
+const BUILD_ID = 'sor-20261214-chat-workflow-2';
 
 function isKickRequest(requestUrl) {
   let parsed;
@@ -14,9 +14,8 @@ function isKickRequest(requestUrl) {
     return /kick/i.test(requestUrl);
   }
 
-  // The cache-busting build ID contains the phrase "kick-removal". Ignore
-  // only that exact fingerprint parameter; inspect the host, path and all
-  // other query parameters for actual Kick endpoints or assets.
+  // Ignore only this exact cache fingerprint parameter; inspect the host,
+  // path and all other query parameters for actual Kick endpoints or assets.
   const query = Array.from(parsed.searchParams.entries())
     .filter(([name, value]) => name !== 'build' || value !== BUILD_ID)
     .map(([name, value]) => `${name}=${value}`)
