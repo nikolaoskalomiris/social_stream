@@ -11,8 +11,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     const context = await browser.newContext({ viewport: { width: 800, height: 900 } });
     const unexpectedExternal = [];
     const retiredKickRequests = [];
+    let auditStandaloneExternal = true;
     await context.route('**/*', route => {
-      const url = route.request().url();
+      const request = route.request();
+      const url = request.url();
       if (!url.startsWith('http://127.0.0.1:4250/')) {
         let isExpectedInterStylesheet = false;
         try {
@@ -22,7 +24,11 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
             requested.pathname === '/css2' &&
             requested.searchParams.get('family') === 'Inter:wght@400;500;600;700';
         } catch (_) {}
-        if (!isExpectedInterStylesheet) unexpectedExternal.push(url);
+        // Remote avatars are content images, not application dependencies. Audit
+        // standalone capture for external application traffic, but not those images.
+        if (auditStandaloneExternal && request.resourceType() !== 'image' && !isExpectedInterStylesheet) {
+          unexpectedExternal.push(`[${request.resourceType()}] ${url}`);
+        }
         return route.abort();
       }
       if (url.endsWith('/lite/plugins/kickPlugin.js')) {
@@ -47,7 +53,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(await page.locator('#overlay-setup-bar').isVisible(), false);
     assert.equal(await page.locator('#activity .card__header').isVisible(), false);
     assert.equal(await page.locator('#dock-relay').getAttribute('src'), null);
-    assert.deepEqual(unexpectedExternal, [], 'Standalone capture must not create a relay or unexpected external dependencies');
+    assert.deepEqual(unexpectedExternal, [], 'Standalone capture startup must not request external application dependencies');
 
     await page.reload();
     await page.waitForFunction(() =>
@@ -70,7 +76,15 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     await page.goto('http://127.0.0.1:4250/lite/index.html?code=fixture&state=unknown:fixture');
     await page.waitForFunction(() => document.body.classList.contains('standalone-overlay'));
     assert.equal(new URL(page.url()).searchParams.get('view'), 'overlay');
+    assert.deepEqual(
+      unexpectedExternal,
+      [],
+      'Standalone capture must not load external application dependencies (content images are excluded)'
+    );
 
+    // The OBS dock intentionally loads the existing VDO.Ninja relay. Its requests
+    // are outside the standalone-capture audit above.
+    auditStandaloneExternal = false;
     await page.goto('http://127.0.0.1:4250/lite/index.html?view=dock');
     await page.getByRole('button', { name: 'YouTube options', exact: true }).waitFor();
     await page.getByRole('button', { name: 'Twitch options', exact: true }).waitFor();
@@ -83,7 +97,6 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
 
     assert.deepEqual(retiredKickRequests, [], 'The removed Lite Kick plugin must never be requested');
     assert.deepEqual(errors, []);
-    assert.deepEqual(unexpectedExternal, []);
     console.log('OBS modes: independent capture/display, no standalone relay, no Kick source, Escape setup, OAuth return and dock settings pass');
   } finally {
     if (browser) await browser.close();
