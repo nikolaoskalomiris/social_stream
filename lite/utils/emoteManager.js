@@ -293,7 +293,15 @@ export class EmoteManager {
       // A successful live-chat picker response is authoritative for this
       // broadcast, so removed shortcuts are no longer treated as current.
       // Keep the bundled lookup only when native metadata is unavailable.
-      const youtubeEmotes = dynamicEmotes || YOUTUBE_LIVE_CHAT_EMOTES;
+      const youtubeEmotes = dynamicEmotes
+        ? {
+            // These built-in chat shortcuts are not consistently listed in
+            // YouTube's current picker metadata, but remain valid in messages.
+            ':face-red-droopy-eyes:': YOUTUBE_LIVE_CHAT_EMOTES[':face-red-droopy-eyes:'],
+            ':elbowbump:': YOUTUBE_LIVE_CHAT_EMOTES[':elbowbump:'],
+            ...dynamicEmotes
+          }
+        : YOUTUBE_LIVE_CHAT_EMOTES;
       rendered = replaceYouTubeShortcodesWithImages(rendered, youtubeEmotes);
     }
     return rendered;
