@@ -31,6 +31,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         return {
           ':new-emote-added-later:': 'https://yt3.ggpht.com/fixture-dynamic-emote=w48-h48-c-k-nd',
           ':face-blue-smiling:': 'https://yt3.ggpht.com/fixture-updated-smiling=w48-h48-c-k-nd',
+          ':elbowbump:': 'https://yt3.ggpht.com/stale-wrong-elbowbump=w48-h48-c-k-nd',
           ':gstatic-emote:': 'https://www.gstatic.com/youtube/img/emojis/fixture.png'
         };
       };
