@@ -27,7 +27,7 @@ async function reservePort() {
     const page = await browser.newPage();
     const pageErrors = [];
     page.on('pageerror', error => pageErrors.push(error.message));
-    await page.goto(\`http://127.0.0.1:\${port}/lite/guide.html\`);
+    await page.goto(`http://127.0.0.1:${port}/lite/guide.html`);
 
     const result = await page.evaluate(async () => {
       const { YoutubePlugin } = await import('./plugins/youtubePlugin.js');
