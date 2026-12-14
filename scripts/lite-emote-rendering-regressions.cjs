@@ -158,9 +158,16 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
       ':face-red-droopy-eyes:',
       ':elbowbump:'
     ]);
+    const expectedNativeImageIds = {
+      ':face-red-droopy-eyes:': 'oih9s26MOYPWC_uL6tgaeOlXSGBv8MMoDrWzBt-80nEiVSL9nClgnuzUAKqkU9_TWygF6CI',
+      ':elbowbump:': '2ou58X5XuhTrxjtIM2wew1f-HKRh_N_T5SILQgHE-WD9dySzzJdGwL4R1gpKiJXcbtq6sjQ'
+    };
     for (const entry of results.youtubeLegacyFallbacks) {
-      assert.match(entry.src, /^https:\/\/yt3\.ggpht\.com\//,
-        `Expected a YouTube-native image for ${entry.shortcode}`);
+      assert.equal(
+        entry.src,
+        `https://yt3.ggpht.com/${expectedNativeImageIds[entry.shortcode]}=w24-h24-c-k-nd`,
+        `Expected the verified YouTube-native image ID for ${entry.shortcode}`
+      );
     }
     assert.equal(results.youtubeFallbackEmoteCount, 1,
       'The bundled lookup must remain available when no active video ID can be resolved');
