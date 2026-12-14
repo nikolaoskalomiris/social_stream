@@ -164,12 +164,17 @@ async function reservePort() {
       const offlineRecoverySnapshot = offlineRecovery;
 
       const offlineProbe = makePlugin();
-      window.fetch = async () => new Response(JSON.stringify({
-        offlineAt
-      }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      });
+      let offlineProbeMaxResults = '';
+      window.fetch = async input => {
+        const requestUrl = typeof input === 'string' ? input : input.url;
+        offlineProbeMaxResults = new URL(requestUrl).searchParams.get('maxResults') || '';
+        return new Response(JSON.stringify({
+          offlineAt
+        }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      };
       const offlineChatIsActive = await offlineProbe.isLiveChatIdActive('fixture-offline-chat');
       window.fetch = originalFetch;
 
@@ -352,6 +357,7 @@ async function reservePort() {
         pollSnapshot,
         offlineRecoverySnapshot,
         offlineChatIsActive,
+        offlineProbeMaxResults,
         oldChatStillOfflineWaits,
         sameChatResumeStarts,
         newBroadcastStarts,
@@ -399,6 +405,8 @@ async function reservePort() {
     }, 'A successful messages.list response with offlineAt must start live-chat recovery');
     assert.equal(result.offlineChatIsActive, false,
       'A successful messages.list response is not active while offlineAt is present');
+    assert.equal(result.offlineProbeMaxResults, '200',
+      'The live-chat status probe must use the documented maxResults minimum');
     assert.deepEqual(result.oldChatStillOfflineWaits, {
       state: 'waiting',
       waitCount: 1,
