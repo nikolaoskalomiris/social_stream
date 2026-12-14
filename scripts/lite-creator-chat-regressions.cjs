@@ -46,6 +46,7 @@ assert.ok(app.includes("if (payload.action === 'send-result')") &&
   app.includes("plugin: 'creator-chat'") &&
   app.includes("entry.plugin === 'creator-chat'") &&
   app.includes("setCreatorComposerStatus('', 'idle')") &&
+  app.includes("replace(/\\s+/g, ' ')") &&
   !app.includes("setCreatorComposerStatus(summary || 'Message delivery returned no result.'"),
   'Creator delivery outcomes must appear in Capture Activity, not remain in the CHAT composer footer');
 assert.ok(app.includes('function claimProviderRuntimeLease()') &&

@@ -2064,7 +2064,7 @@ function handleRelayControl(payload) {
       : [];
     const summary = results.map(result => {
       const platform = result.platform === 'youtube' ? 'YouTube' : 'Twitch';
-      const error = String(result.error || 'failed').replace(/\\s+/g, ' ').trim().slice(0, 320) || 'failed';
+      const error = String(result.error || 'failed').replace(/\s+/g, ' ').trim().slice(0, 320) || 'failed';
       return `${platform}: ${result.ok === true ? 'sent' : error}`;
     }).join(' · ');
     const allSucceeded = results.length > 0 && results.every(result => result.ok === true);

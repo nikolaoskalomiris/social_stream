@@ -153,11 +153,12 @@ async function waitForServer(origin, child, output) {
 
     const publishCreatorResult = async message => {
       const response = await capture.evaluate(async ({ session, message }) => {
-        return fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
+        const result = await fetch(`/api/chat-relay/publish?session=${encodeURIComponent(session)}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ message })
         });
+        return { ok: result.ok, status: result.status };
       }, { session, message });
       if (!response.ok) throw new Error(`Creator result publish failed: HTTP ${response.status}`);
     };
