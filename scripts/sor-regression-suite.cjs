@@ -18,6 +18,7 @@ const packages = {
     ['scripts/lite-ui-regressions.cjs'],
     ['scripts/lite-obs-modes-regressions.cjs'],
     ['scripts/lite-kick-removal-regressions.cjs'],
+    ['scripts/youtube-live-chat-emotes-regressions.cjs'],
     ['scripts/lite-emote-rendering-regressions.cjs'],
     ['scripts/lite-creator-chat-regressions.cjs'],
     ['tests/lite-chat-previews.test.cjs'],
