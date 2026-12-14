@@ -2267,6 +2267,9 @@ export class YoutubePlugin extends BasePlugin {
   buildEmoteContext() {
 
     const context = { platform: 'youtube' };
+    if (this.activeBroadcast?.videoId) {
+      context.videoId = this.activeBroadcast.videoId;
+    }
     if (this.channelInfo?.title) {
       context.channelName = this.channelInfo.title.toLowerCase();
     }
@@ -2282,7 +2285,7 @@ export class YoutubePlugin extends BasePlugin {
       return;
     }
     const context = this.buildEmoteContext();
-    if (!context.channelId && !context.channelName) {
+    if (!context.channelId && !context.channelName && !context.videoId) {
       return;
     }
     await this.emotes.prepareChannel(context).catch(() => {});
