@@ -549,6 +549,19 @@ export function createYouTubeLiveChat(options = {}) {
         nextPageToken: payload.nextPageToken || null
       });
     }
+
+    // YouTube includes offlineAt when the underlying livestream has ended.
+    // Treat it as a lifecycle signal after processing any final chat items,
+    // rather than reopening the old chat indefinitely with its last page token.
+    if (typeof payload.offlineAt === 'string' && payload.offlineAt.trim()) {
+      const offlineError = new Error(
+        `The YouTube livestream went offline at ${payload.offlineAt}.`
+      );
+      offlineError.code = 'liveStreamOffline';
+      offlineError.reason = 'liveStreamOffline';
+      offlineError.offlineAt = payload.offlineAt;
+      throw offlineError;
+    }
   }
 
   function handleStreamError(error) {
