@@ -35,8 +35,11 @@ assert.ok(app.includes('function claimProviderRuntimeLease()') &&
   'SoR CHAT must be able to own the hidden provider runtime and auto-connect without mounting Capture controls');
 assert.ok(app.includes("action: 'provider-signout'") &&
   app.includes("action: 'auth-updated'") &&
-  app.includes('refreshLocalProviderAuth'),
-  'OAuth sign-out and completed reauthorization must synchronize with the hidden runtime owner');
+  app.includes('refreshLocalProviderAuth') &&
+  app.includes('plugin.signOut({ localOnly: true })') &&
+  youtube.includes('signOut({ localOnly = false } = {})') &&
+  twitch.includes('signOut({ localOnly = false } = {})'),
+  'OAuth sign-out and completed reauthorization must synchronize locally without repeating the server token revoke');
 assert.ok(app.includes("['youtube', 'twitch'].includes(plugin.id)") &&
   app.includes('needsProviderAuthorization'),
   'Only YouTube/Twitch reauthorization may bypass the provider runtime lease; other sources remain single-owner');

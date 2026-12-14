@@ -2025,7 +2025,7 @@ function handleRelayControl(payload) {
 
   if (payload.action === 'provider-signout' && providerRuntimeOwned && payload.senderId !== providerRuntimeOwnerId) {
     const plugin = pluginMap.get(payload.platform);
-    if (plugin && typeof plugin.signOut === 'function') plugin.signOut();
+    if (plugin && typeof plugin.signOut === 'function') plugin.signOut({ localOnly: true });
     return;
   }
 

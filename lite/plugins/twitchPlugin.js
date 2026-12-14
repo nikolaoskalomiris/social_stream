@@ -380,9 +380,9 @@ export class TwitchPlugin extends BasePlugin {
     return this.chatClient.sendMessage(text, this.channelName || this.identity?.login);
   }
 
-  signOut() {
+  signOut({ localOnly = false } = {}) {
     this.disable();
-    fetch('/api/twitch/signout', { method: 'POST' }).catch(() => {});
+    if (!localOnly) fetch('/api/twitch/signout', { method: 'POST' }).catch(() => {});
     storage.remove(TOKEN_KEY);
     this.token = null;
     this.identity = null;

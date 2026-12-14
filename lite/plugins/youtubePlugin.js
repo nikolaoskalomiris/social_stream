@@ -767,8 +767,8 @@ export class YoutubePlugin extends BasePlugin {
     return data;
   }
 
-  signOut() {
-    fetch('/api/youtube/signout', { method: 'POST' }).catch(() => {});
+  signOut({ localOnly = false } = {}) {
+    if (!localOnly) fetch('/api/youtube/signout', { method: 'POST' }).catch(() => {});
     this.disable();
     this.broadcastWaitingLogged = false;
     storage.remove(TOKEN_KEY);
