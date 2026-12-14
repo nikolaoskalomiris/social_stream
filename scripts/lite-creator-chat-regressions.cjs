@@ -1,0 +1,32 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const root = path.resolve(__dirname, '..');
+const server = fs.readFileSync(path.join(root, 'scripts/sor-local-server.cjs'), 'utf8');
+const youtube = fs.readFileSync(path.join(root, 'lite/plugins/youtubePlugin.js'), 'utf8');
+const twitch = fs.readFileSync(path.join(root, 'lite/plugins/twitchPlugin.js'), 'utf8');
+const chatClient = fs.readFileSync(path.join(root, 'providers/twitch/chatClient.js'), 'utf8');
+const app = fs.readFileSync(path.join(root, 'lite/app.js'), 'utf8');
+
+assert.ok(server.includes('https://www.googleapis.com/auth/youtube.force-ssl'),
+  'Local YouTube OAuth must request permission to send live-chat messages');
+assert.ok(youtube.includes('liveChatMessages?part=snippet') &&
+  youtube.includes("type: 'textMessageEvent'") &&
+  youtube.includes('textMessageDetails: { messageText: text }'),
+  'YouTube sender must insert a textMessageEvent into the active live chat');
+assert.ok(youtube.includes('hasYouTubeChatSendScope') && youtube.includes('YOUTUBE_SEND_SCOPE'),
+  'YouTube sender must check the granted write scope before sending');
+assert.ok(twitch.includes("scopes.includes('chat:edit')") &&
+  twitch.includes('this.chatClient.sendMessage(text'),
+  'Twitch sender must require chat:edit and delegate to the connected IRC client');
+assert.ok(chatClient.includes('return state.client.say(`#${channel}`, message);'),
+  'Twitch chat client must use the joined IRC channel when sending');
+assert.ok(app.includes("action: 'send-message'") &&
+  app.includes("action: 'send-result'") &&
+  app.includes('processedCreatorSendIds'),
+  'Creator commands must be relayed, deduplicated and report per-provider results');
+
+console.log('Lite creator chat: YouTube/Twitch send permissions, provider send adapters and relay commands pass');

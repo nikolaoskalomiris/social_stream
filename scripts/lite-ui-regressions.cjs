@@ -88,8 +88,10 @@ const MOCK_RELAY_HTML = `<!doctype html>
     'YouTube Super Chats and Super Stickers must retain distinct event types');
   assert.ok(twitchChatSource.includes("normalizedType === 'chat' || normalizedType === 'message'"),
     'Ordinary Twitch messages must not render an unnecessary Chat event chip');
-  assert.ok(appSource.includes("heading.textContent = 'SoR CHAT'") && appSource.includes('a.entry.timestamp - b.entry.timestamp'),
-    'The SoR CHAT view must sort by source message timestamps');
+  assert.ok(appSource.includes('heading.hidden = true') && appSource.includes('a.entry.timestamp - b.entry.timestamp'),
+    'The SoR CHAT view must replace its heading with relay status and sort by source message timestamps');
+  assert.ok(indexSource.includes('id="chat-composer"') && indexSource.includes('id="chat-emoji-picker"'),
+    'SoR CHAT must include the creator composer and Unicode emoji picker');
   assert.ok(appSource.includes("const explicitSessionId = (url.searchParams.get('session') || '').trim();") &&
     appSource.includes("const storedSession = explicitSessionId || storage.get(sessionKey, '');"),
     'An explicit dock session query must override per-dock local storage');
@@ -583,7 +585,10 @@ const MOCK_RELAY_HTML = `<!doctype html>
     await page.waitForFunction(() => document.body.classList.contains('activity-popout'));
     assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('ssn-lite::session.currentId'))), 'private-chat-fixture-session',
       'The explicit SoR CHAT URL session must override stale dock-local storage');
-    assert.equal(await page.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await page.locator('#activity-heading').isVisible(), false);
+    assert.equal(await page.locator('#chat-composer').isVisible(), true);
+    assert.equal(await page.locator('#chat-send-youtube').isChecked(), true);
+    assert.equal(await page.locator('#chat-send-twitch').isChecked(), true);
     assert.equal(await page.title(), 'SoR CHAT — State Of Reason');
     assert.ok((await page.locator('#activity-log').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
     assert.equal(await page.locator('#session').isVisible(), false);
@@ -613,7 +618,8 @@ const MOCK_RELAY_HTML = `<!doctype html>
     );
     await Promise.all([waitForRelayReady(relayCapture), waitForRelayReady(relayChat), waitForRelayReady(relayOtherSession)]);
     assert.equal(await relayCapture.locator('#session-test').isVisible(), true);
-    assert.equal(await relayChat.locator('#activity-heading').textContent(), 'SoR CHAT');
+    assert.equal(await relayChat.locator('#activity-heading').isVisible(), false);
+    assert.equal(await relayChat.locator('#chat-composer').isVisible(), true);
     assert.equal(await relayChat.locator('#activity-log .activity-item').count(), 0);
     assert.equal(await relayOtherSession.locator('#activity-log .activity-item').count(), 0);
 

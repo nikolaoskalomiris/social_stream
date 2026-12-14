@@ -18,6 +18,7 @@ const packages = {
     ['scripts/lite-obs-modes-regressions.cjs'],
     ['scripts/lite-kick-removal-regressions.cjs'],
     ['scripts/lite-emote-rendering-regressions.cjs'],
+    ['scripts/lite-creator-chat-regressions.cjs'],
     ['tests/lite-chat-previews.test.cjs'],
     ['scripts/youtube-own-broadcast-autoconnect.test.cjs']
   ],

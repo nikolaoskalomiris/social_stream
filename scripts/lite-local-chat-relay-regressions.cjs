@@ -105,7 +105,17 @@ async function waitForServer(origin, child, output) {
       'The Capture page must not publish messages into unrelated chat sessions');
     assert.deepEqual(pageErrors, [], 'Capture and SoR CHAT must not raise browser runtime errors');
 
-    console.log('SoR local chat relay: live Capture-to-CHAT test delivery, session isolation and late CHAT subscription pass');
+    await chat.locator('#activity-clear').click();
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
+    await capture.locator('#session-test').click();
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 1);
+    await capture.locator('#activity-clear').click();
+    await chat.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+    await capture.waitForFunction(() => document.querySelectorAll('#activity-log .activity-item').length === 0);
+
+    console.log('SoR local chat relay: bidirectional Clear, Capture-to-CHAT delivery, session isolation and late subscription pass');
     await context.close();
   } finally {
     if (browser) await browser.close();
