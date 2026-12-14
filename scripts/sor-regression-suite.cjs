@@ -127,7 +127,7 @@ for (const name of selected) {
   for (const command of packages[name]) {
     const skipReason = getOptionalCommandSkipReason(command);
     if (skipReason) {
-      process.stdout.write('SKIP: node ' + command.join(' ') + ' (' + skipReason + ')\\n');
+      process.stdout.write('SKIP: node ' + command.join(' ') + ' (' + skipReason + ')\n');
       skipped += 1;
       continue;
     }
