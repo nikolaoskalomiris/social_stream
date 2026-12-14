@@ -300,9 +300,9 @@ test('YouTube Streaming API recovers ended chats and falls back when REST chat r
     YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
   });
   const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
-    .replace(/^import[\\s\\S]*?;\\s*/gm, '')
-    .replace(/^export\\s+/gm, '');
-  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+    .replace(/^import[\s\S]*?;\s*/gm, '')
+    .replace(/^export\s+/gm, '');
+  vm.runInContext(`${adapterSource}\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
 
   const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
   plugin.state = 'connected';
@@ -361,7 +361,7 @@ test('YouTube Streaming API recovers ended chats and falls back when REST chat r
     YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
     YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
   });
-  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, endedContext);
+  vm.runInContext(`${adapterSource}\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, endedContext);
   const endedPlugin = new endedContext.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
   endedPlugin.state = 'connected';
   endedPlugin.startListening();
