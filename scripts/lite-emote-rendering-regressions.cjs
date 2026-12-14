@@ -127,7 +127,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
         youtubeGstaticEmoteSrc: youtubeContainer.querySelector('img[alt=":gstatic-emote:"]')?.getAttribute('src'),
         youtubeCachedEmoteCount: youtubeCachedContainer.querySelectorAll('img.youtube-native-emote').length,
-        youtubeDynamicFetches,
+        youtubeDynamicFetches: dynamicYoutubeFetches,
         failedYoutubeFetches,
         youtubeUnknownTextPreserved: youtubeContainer.textContent.includes(':not-a-youtube-emote:'),
         twitchGifChatmessage: twitchPublished[0]?.chatmessage,
