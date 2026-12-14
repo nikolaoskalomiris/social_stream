@@ -379,6 +379,106 @@ test('YouTube Streaming API recovers ended chats and falls back when REST chat r
   assert.ok(clientStops > 0, 'The failed stream reader must be stopped before polling fallback');
 });
 
+test('YouTube Streaming API probes REST before recovering a liveChatNotFound 404', async () => {
+  const handlers = new Map();
+  let activeProbeCalls = 0;
+  let pollingStarts = 0;
+  let pollingCalls = 0;
+  let recoveryCalls = 0;
+  let subscriberStops = 0;
+  let reportedError = null;
+  let clientStops = 0;
+
+  const client = {
+    on(event, handler) {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    stop() {
+      clientStops++;
+    },
+    start() {
+      return Promise.resolve();
+    },
+    getState() {
+      return { pageToken: null };
+    }
+  };
+
+  class YoutubePlugin {
+    constructor() {
+      this.state = 'idle';
+      this.liveChatId = 'fixture-chat';
+      this.liveChatSetupGeneration = 7;
+      this.token = { accessToken: 'fixture-token' };
+    }
+    stopListening() {}
+    startListening() {
+      pollingStarts++;
+      this.pollChat();
+    }
+    pollChat() {
+      pollingCalls++;
+    }
+    isTokenValid() { return true; }
+    isLiveChatIdActive(chatId) {
+      assert.equal(chatId, 'fixture-chat');
+      activeProbeCalls++;
+      return Promise.resolve(true);
+    }
+    isLiveChatInactiveError(error) {
+      const reason = String(error?.reason || error?.code || '').toLowerCase();
+      return reason.includes('livechatnotfound') || Number(error?.status) === 404;
+    }
+    beginLiveChatRecovery() {
+      recoveryCalls++;
+      return true;
+    }
+    stopSubscriberWatcher() { subscriberStops++; }
+    reportError(error) { reportedError = error; }
+    log() {}
+    debugLog() {}
+  }
+
+  const context = vm.createContext({
+    console,
+    YoutubePlugin,
+    createYouTubeLiveChat() { return client; },
+    YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
+    YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
+  });
+  const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
+    .replace(/^import[\\s\\S]*?;\\s*/gm, '')
+    .replace(/^export\\s+/gm, '');
+  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+
+  const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
+  plugin.state = 'connected';
+  plugin.startListening();
+
+  handlers.get('error')({
+    status: 404,
+    code: 'liveChatNotFound',
+    reason: 'liveChatNotFound',
+    detail: { error: { errors: [{ reason: 'liveChatNotFound' }] } },
+    message: 'YouTube live chat stream failed (404 · liveChatNotFound)'
+  });
+
+  await waitFor(() => pollingStarts === 1);
+  assert.equal(activeProbeCalls, 1,
+    'The 404 must be checked against the ordinary REST live-chat endpoint');
+  assert.equal(plugin.streamingFallbackToPolling, true,
+    'An active REST chat must fall back from streamList to regular polling');
+  assert.equal(pollingCalls, 1);
+  assert.equal(recoveryCalls, 0,
+    'A stream-only 404 must not clear an active broadcast chat ID');
+  assert.equal(subscriberStops, 0,
+    'A stream-only 404 fallback must preserve the subscriber watcher');
+  assert.equal(reportedError, null,
+    'A stream-only 404 must not be surfaced when REST polling can read the chat');
+  assert.ok(clientStops > 0, 'The failed streaming reader must be stopped before polling fallback');
+});
+
 test('YouTube Streaming API stops after one rejected forced-refresh token', async () => {
   const source = read('providers/youtube/liveChat.js');
   const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
