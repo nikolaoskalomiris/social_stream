@@ -201,19 +201,21 @@ async function reservePort() {
       if (typeof resolveStaleSubscriberFetch !== 'function') {
         await new Promise(resolve => window.setTimeout(resolve, 0));
       }
-      assert.equal(typeof resolveStaleSubscriberFetch, 'function',
-        'The stale subscriber request must reach the fetch boundary before disconnect');
+      const staleSubscriberFetchReached = typeof resolveStaleSubscriberFetch === 'function';
       subscribers.stopSubscriberWatcher();
-      resolveStaleSubscriberFetch(new Response(JSON.stringify({ items: [{
-        id: 'subscription-too-late',
-        snippet: { publishedAt: '2026-12-14T16:01:00.000Z', title: 'Too Late' },
-        subscriberSnippet: { channelId: 'UC-too-late', title: 'Too Late' }
-      }] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' }
-      }));
+      if (staleSubscriberFetchReached) {
+        resolveStaleSubscriberFetch(new Response(JSON.stringify({ items: [{
+          id: 'subscription-too-late',
+          snippet: { publishedAt: '2026-12-14T16:01:00.000Z', title: 'Too Late' },
+          subscriberSnippet: { channelId: 'UC-too-late', title: 'Too Late' }
+        }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        }));
+      }
       await stalePoll;
       const staleSubscriberResult = {
+        fetchReached: staleSubscriberFetchReached,
         publishedNames: publishedSubscribers.map(message => message.chatname),
         generationInvalidated: stalePollGeneration !== subscribers.subscriberPollGeneration
       };
@@ -277,6 +279,7 @@ async function reservePort() {
       baselineInitialized: true
     }, 'Only subscribers absent from the baseline may produce follower events');
     assert.deepEqual(result.staleSubscriberResult, {
+      fetchReached: true,
       publishedNames: ['New One'],
       generationInvalidated: true
     }, 'A subscriber response completed after disconnect must not publish a follower event');
