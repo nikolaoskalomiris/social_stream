@@ -30,7 +30,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         dynamicYoutubeFetches.push(videoId);
         return {
           ':new-emote-added-later:': 'https://yt3.ggpht.com/fixture-dynamic-emote=w48-h48-c-k-nd',
-          ':face-blue-smiling:': 'https://yt3.ggpht.com/fixture-updated-smiling=w48-h48-c-k-nd'
+          ':face-blue-smiling:': 'https://yt3.ggpht.com/fixture-updated-smiling=w48-h48-c-k-nd',
+          ':gstatic-emote:': 'https://www.gstatic.com/youtube/img/emojis/fixture.png'
         };
       };
       const youtubeShortcodes = [
@@ -39,7 +40,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         ':face-blue-smiling:',
         ':glasses-purple-yellow-diamond:',
         ':face-pink-tears:',
-        ':new-emote-added-later:'
+        ':new-emote-added-later:',
+        ':gstatic-emote:'
       ].join('');
       const youtubeVideoId = 'dQw4w9WgXcQ';
       const youtubeRendered = await youtubeManager.render(
@@ -123,6 +125,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         youtubeFallbackEmoteCount: fallbackYoutubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeDynamicEmoteSrc: youtubeContainer.querySelector('img[alt=":new-emote-added-later:"]')?.getAttribute('src'),
         youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
+        youtubeGstaticEmoteSrc: youtubeContainer.querySelector('img[alt=":gstatic-emote:"]')?.getAttribute('src'),
         youtubeCachedEmoteCount: youtubeCachedContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeDynamicFetches,
         failedYoutubeFetches,
@@ -138,11 +141,12 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
-    assert.equal(results.youtubeEmoteCount, 2,
+    assert.equal(results.youtubeEmoteCount, 3,
       'Only shortcuts in the active broadcast picker map should render as current YouTube emotes');
     assert.deepEqual(results.youtubeEmoteAlts, [
       ':face-blue-smiling:',
-      ':new-emote-added-later:'
+      ':new-emote-added-later:',
+      ':gstatic-emote:'
     ]);
     assert.equal(results.youtubeRemovedLegacyStillText, true,
       'A shortcut removed from the current picker must not remain active through the legacy fallback');
@@ -151,6 +155,7 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.match(results.youtubeDynamicEmoteSrc || '', /fixture-dynamic-emote/);
     assert.match(results.youtubeDynamicOverrideSrc || '', /fixture-updated-smiling/,
       'Fresh YouTube metadata must override a stale bundled image URL');
+    assert.match(results.youtubeGstaticEmoteSrc || '', /gstatic/);
     assert.equal(results.youtubeCachedEmoteCount, 1);
     assert.deepEqual(results.youtubeDynamicFetches, ['dQw4w9WgXcQ'],
       'Native YouTube emote metadata must be cached per active video');
