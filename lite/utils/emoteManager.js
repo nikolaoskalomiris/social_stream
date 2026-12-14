@@ -290,11 +290,10 @@ export class EmoteManager {
           console.warn('YouTube native emote refresh failed; using the bundled fallback map.', err);
         }
       }
-      // Use current picker metadata first; the bundled map remains a fallback
-      // for manually supplied chat IDs, hidden legacy shortcuts, and outages.
-      const youtubeEmotes = dynamicEmotes
-        ? { ...YOUTUBE_LIVE_CHAT_EMOTES, ...dynamicEmotes }
-        : YOUTUBE_LIVE_CHAT_EMOTES;
+      // A successful live-chat picker response is authoritative for this
+      // broadcast, so removed shortcuts are no longer treated as current.
+      // Keep the bundled lookup only when native metadata is unavailable.
+      const youtubeEmotes = dynamicEmotes || YOUTUBE_LIVE_CHAT_EMOTES;
       rendered = replaceYouTubeShortcodesWithImages(rendered, youtubeEmotes);
     }
     return rendered;
