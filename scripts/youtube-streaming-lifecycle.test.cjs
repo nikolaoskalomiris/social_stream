@@ -221,6 +221,164 @@ test('YouTube Streaming API forces one local token refresh after a 401', async (
   client.stop();
 });
 
+
+test('YouTube Streaming API recovers ended chats and falls back when REST chat remains active', async () => {
+  const handlers = new Map();
+  let activeProbeCalls = 0;
+  let pollingStarts = 0;
+  let pollingCalls = 0;
+  let recoveryReason = null;
+  let reportedError = null;
+  let subscriberStops = 0;
+  let clientStarts = 0;
+  let clientStops = 0;
+
+  const client = {
+    on(event, handler) {
+      handlers.set(event, handler);
+      return () => handlers.delete(event);
+    },
+    stop() {
+      clientStops++;
+    },
+    start() {
+      clientStarts++;
+      return Promise.resolve();
+    },
+    getState() {
+      return { pageToken: null };
+    }
+  };
+
+  class YoutubePlugin {
+    constructor() {
+      this.state = 'idle';
+      this.liveChatId = 'fixture-chat';
+      this.liveChatSetupGeneration = 4;
+      this.token = { accessToken: 'fixture-token' };
+      this.debug = false;
+    }
+    stopListening() {}
+    startListening() {
+      this.stopListening();
+      pollingStarts++;
+      this.pollChat();
+    }
+    pollChat() {
+      pollingCalls++;
+    }
+    isTokenValid() { return true; }
+    isLiveChatInactiveError(error) {
+      const reason = String(
+        error?.reason ||
+        error?.code ||
+        error?.detail?.error?.errors?.[0]?.reason ||
+        ''
+      ).toLowerCase();
+      return ['livechatended', 'livechatdisabled', 'livechatnotfound', 'livechatinactive'].includes(reason);
+    }
+    isLiveChatIdActive() {
+      activeProbeCalls++;
+      return Promise.resolve(true);
+    }
+    beginLiveChatRecovery({ reason } = {}) {
+      recoveryReason = reason || null;
+      this.state = 'connecting';
+      return true;
+    }
+    stopSubscriberWatcher() { subscriberStops++; }
+    reportError(error) { reportedError = error; }
+    log() {}
+    debugLog() {}
+  }
+
+  const context = vm.createContext({
+    console,
+    YoutubePlugin,
+    createYouTubeLiveChat() { return client; },
+    YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
+    YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
+  });
+  const adapterSource = read('lite/plugins/youtubeStreamingPlugin.js')
+    .replace(/^import[\\s\\S]*?;\\s*/gm, '')
+    .replace(/^export\\s+/gm, '');
+  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, context);
+
+  const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
+  plugin.state = 'connected';
+  plugin.startListening();
+
+  handlers.get('error')({
+    status: 403,
+    code: 'forbidden',
+    detail: { error: { errors: [{ reason: 'forbidden' }] } },
+    message: 'YouTube live chat stream failed (403 forbidden)'
+  });
+
+  await waitFor(() => pollingStarts === 1);
+  assert.equal(activeProbeCalls, 1,
+    'A generic Streaming API 403 must be checked against the REST live-chat endpoint');
+  assert.equal(plugin.streamingFallbackToPolling, true,
+    'An active REST chat must switch the current session to regular polling');
+  assert.equal(pollingCalls, 1);
+  assert.equal(subscriberStops, 0,
+    'Falling back to polling must keep the subscriber watcher available');
+  assert.equal(reportedError, null,
+    'A stream-only 403 must not be surfaced as a terminal Capture error when REST polling works');
+
+  plugin.startListening();
+  assert.equal(pollingStarts, 2,
+    'Subsequent restarts must stay on REST polling after Streaming API access is denied');
+  assert.equal(clientStarts, 1,
+    'The failed Streaming API must not be started again after fallback');
+
+  // A specific liveChatEnded reason must enter broadcast recovery directly,
+  // without probing or treating it as a generic stream transport restriction.
+  const endedHandlers = new Map();
+  let endedRecoveryReason = null;
+  let endedProbeCalls = 0;
+  const endedClient = {
+    on(event, handler) { endedHandlers.set(event, handler); return () => {}; },
+    stop() {},
+    start() { return Promise.resolve(); },
+    getState() { return { pageToken: null }; }
+  };
+  class EndedYoutubePlugin extends YoutubePlugin {
+    isLiveChatIdActive() {
+      endedProbeCalls++;
+      return Promise.resolve(false);
+    }
+    beginLiveChatRecovery({ reason } = {}) {
+      endedRecoveryReason = reason || null;
+      this.state = 'connecting';
+      return true;
+    }
+  }
+  const endedContext = vm.createContext({
+    console,
+    YoutubePlugin: EndedYoutubePlugin,
+    createYouTubeLiveChat() { return endedClient; },
+    YOUTUBE_LIVE_CHAT_EVENTS: { STATUS: 'status', ERROR: 'error', CHAT: 'chat' },
+    YOUTUBE_LIVE_CHAT_STATUS: { RUNNING: 'running', ERROR: 'error', IDLE: 'idle' }
+  });
+  vm.runInContext(`${adapterSource}\\nglobalThis.TestPlugin = YoutubeStreamingPlugin;`, endedContext);
+  const endedPlugin = new endedContext.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
+  endedPlugin.state = 'connected';
+  endedPlugin.startListening();
+  endedHandlers.get('error')({
+    status: 403,
+    code: 'liveChatEnded',
+    detail: { error: { errors: [{ reason: 'liveChatEnded' }] } },
+    message: 'YouTube live chat stream failed (403 liveChatEnded)'
+  });
+  assert.equal(endedProbeCalls, 0,
+    'A specific liveChatEnded reason must not be treated as a generic stream-only restriction');
+  assert.equal(endedRecoveryReason?.code, 'liveChatEnded');
+  assert.equal(endedPlugin.state, 'connecting');
+
+  assert.ok(clientStops > 0, 'The failed stream reader must be stopped before polling fallback');
+});
+
 test('YouTube Streaming API stops after one rejected forced-refresh token', async () => {
   const source = read('providers/youtube/liveChat.js');
   const moduleUrl = `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
