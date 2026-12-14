@@ -319,7 +319,7 @@ function handleChatRelayEvents(req, res, url) {
     if (message.action === 'clear') return true;
     // A brand-new CHAT page must never re-send an old creator command. Only
     // EventSource reconnections with Last-Event-ID may receive missed commands.
-    return lastEventId !== null && ['send-message', 'send-result'].includes(message.action);
+    return lastEventId !== null && ['send-message', 'send-result', 'auth-updated', 'provider-signout'].includes(message.action);
   });
   replay.forEach(event => writeChatRelayEvent(res, event));
 

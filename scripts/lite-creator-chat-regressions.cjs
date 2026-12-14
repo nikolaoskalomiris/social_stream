@@ -33,5 +33,9 @@ assert.ok(app.includes('function claimProviderRuntimeLease()') &&
   app.includes("if (!isActivityPopoutView) {\n    mountAllPlugins();") &&
   app.includes('restoreLocalAuth'),
   'SoR CHAT must be able to own the hidden provider runtime and auto-connect without mounting Capture controls');
+assert.ok(app.includes("action: 'provider-signout'") &&
+  app.includes("action: 'auth-updated'") &&
+  app.includes('refreshLocalProviderAuth'),
+  'OAuth sign-out and completed reauthorization must synchronize with the hidden runtime owner');
 
 console.log('Lite creator chat: YouTube/Twitch send permissions, provider send adapters and relay commands pass');

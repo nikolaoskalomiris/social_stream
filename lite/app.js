@@ -277,19 +277,43 @@ function startProviderRuntimeLeaseMonitor() {
 }
 
 function guardPluginRuntimeControls(plugin) {
+  if (plugin.__sorRuntimeControlsWrapped) return;
+  plugin.__sorRuntimeControlsWrapped = true;
+
   const connect = plugin.handleConnect.bind(plugin);
   plugin.handleConnect = () => {
-    if (isStandaloneOverlay || providerRuntimeOwned) return connect();
+    const hasValidToken = typeof plugin.isTokenValid === 'function' && plugin.isTokenValid();
+    // Allow sign-in/reauthorization from Capture even when CHAT currently owns
+    // the provider runtime. A valid existing token is already being used by
+    // the owner and must not start a second connection.
+    if (!hasValidToken || isStandaloneOverlay || providerRuntimeOwned) return connect();
     void claimProviderRuntimeLease().then(claimed => {
       if (claimed) connect();
       else updateSessionStatus('The other SoR dock is managing the live chat connection.', 'info');
     });
   };
+
   const disconnect = plugin.handleDisconnect.bind(plugin);
   plugin.handleDisconnect = () => {
     if (isStandaloneOverlay || providerRuntimeOwned) disconnect();
     else updateSessionStatus('The other SoR dock is managing the live chat connection.', 'info');
   };
+
+  if (typeof plugin.signOut === 'function') {
+    const signOut = plugin.signOut.bind(plugin);
+    plugin.signOut = () => {
+      const result = signOut();
+      localChatRelay.publish({
+        type: 'sor-control',
+        action: 'provider-signout',
+        platform: plugin.id,
+        senderId: providerRuntimeOwnerId,
+        id: `provider-signout-${plugin.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        timestamp: Date.now()
+      });
+      return result;
+    };
+  }
 }
 
 function debugActivityTrace(label, detail) {
@@ -1996,6 +2020,17 @@ function handleRelayControl(payload) {
     const results = Array.isArray(payload.results) ? payload.results : [];
     const summary = results.map(result => `${result.platform === 'youtube' ? 'YouTube' : 'Twitch'}: ${result.ok ? 'sent' : (result.error || 'failed')}`).join(' · ');
     setCreatorComposerStatus(summary || 'Message delivery returned no result.', results.length && results.every(result => result.ok) ? 'success' : 'error');
+    return;
+  }
+
+  if (payload.action === 'provider-signout' && providerRuntimeOwned && payload.senderId !== providerRuntimeOwnerId) {
+    const plugin = pluginMap.get(payload.platform);
+    if (plugin && typeof plugin.signOut === 'function') plugin.signOut();
+    return;
+  }
+
+  if (payload.action === 'auth-updated' && providerRuntimeOwned && payload.senderId !== providerRuntimeOwnerId) {
+    void refreshLocalProviderAuth();
   }
 }
 
@@ -2090,6 +2125,34 @@ function initChatComposer() {
     if (event.target === elements.chatEmojiToggle || elements.chatEmojiPicker.contains(event.target)) return;
     elements.chatEmojiPicker.hidden = true;
     elements.chatEmojiToggle?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+async function refreshLocalProviderAuth() {
+  const youtubePlugin = pluginMap.get('youtube');
+  if (youtubePlugin && typeof youtubePlugin.restoreLocalAuth === 'function') {
+    await youtubePlugin.restoreLocalAuth();
+  }
+  const twitchPlugin = pluginMap.get('twitch');
+  if (twitchPlugin && typeof twitchPlugin.restoreLocalAuth === 'function') {
+    await twitchPlugin.restoreLocalAuth();
+  }
+  if (providerRuntimeOwned && messenger.getSessionId()) {
+    notifyPluginsOfSession(messenger.getSessionId());
+  }
+}
+
+async function notifyProviderAuthUpdated() {
+  if (providerRuntimeOwned) {
+    await refreshLocalProviderAuth();
+    return;
+  }
+  await localChatRelay.publish({
+    type: 'sor-control',
+    action: 'auth-updated',
+    senderId: providerRuntimeOwnerId,
+    id: `auth-updated-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    timestamp: Date.now()
   });
 }
 
@@ -2294,6 +2357,7 @@ async function processOAuthCallback(pluginMap) {
     localAuthUrl.searchParams.delete('youtube_local_auth');
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     updateSessionStatus('YouTube authorization completed.', 'success');
+    await notifyProviderAuthUpdated();
     return;
   }
 
@@ -2305,6 +2369,7 @@ async function processOAuthCallback(pluginMap) {
     history.replaceState(null, '', localAuthUrl.pathname + localAuthUrl.search + localAuthUrl.hash);
     if (result === 'complete') {
       updateSessionStatus('Twitch authorization completed.', 'success');
+      await notifyProviderAuthUpdated();
     } else {
       updateSessionStatus(message ? `Twitch authorization failed: ${message}` : 'Twitch authorization failed. Start sign-in again from SoR CAPTURE.', 'warn');
     }
