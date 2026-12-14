@@ -100,7 +100,7 @@ async function reservePort() {
           }
         }), {
           status: 503,
-          headers: { 'Content-Type': 'application/json', 'Retry-After': '2' }
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '8' }
         }),
         new Response(JSON.stringify({
           items: [],
@@ -177,7 +177,7 @@ async function reservePort() {
     assert.equal(result.pollSnapshot.stateAfterFailure, 'connected',
       'A transient live-chat poll failure must not disconnect the YouTube plugin');
     assert.equal(result.pollSnapshot.retryAttemptAfterFailure, 1);
-    assert.ok(result.pollSnapshot.retryDelay >= 5000 && result.pollSnapshot.retryDelay < 5500,
+    assert.ok(result.pollSnapshot.retryDelay >= 8000 && result.pollSnapshot.retryDelay < 8500,
       'A transient poll failure must retry with bounded delay and respect the larger Retry-After value');
     assert.equal(result.pollSnapshot.retryLogCount, 1,
       'A transient poll failure must create one concise diagnostic, not an Error state');
