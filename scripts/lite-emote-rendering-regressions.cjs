@@ -41,7 +41,8 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         ':glasses-purple-yellow-diamond:',
         ':face-pink-tears:',
         ':new-emote-added-later:',
-        ':gstatic-emote:'
+        ':gstatic-emote:',
+        ':elbowbump:'
       ].join('');
       const youtubeVideoId = 'dQw4w9WgXcQ';
       const youtubeRendered = await youtubeManager.render(
@@ -121,7 +122,10 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
         unchanged: await manager.render('<b>ordinary text</b>', { platform: 'twitch', userId: 'fixture' }),
         youtubeEmoteCount: youtubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeEmoteAlts: Array.from(youtubeContainer.querySelectorAll('img.youtube-native-emote')).map(image => image.alt),
-        youtubeRemovedLegacyStillText: youtubeContainer.textContent.includes(':face-red-droopy-eyes:'),
+        youtubeLegacyFallbacks: [':face-red-droopy-eyes:', ':elbowbump:'].map(shortcode => ({
+          shortcode,
+          src: youtubeContainer.querySelector(`img.youtube-native-emote[alt="${shortcode}"]`)?.getAttribute('src') || ''
+        })),
         youtubeFallbackEmoteCount: fallbackYoutubeContainer.querySelectorAll('img.youtube-native-emote').length,
         youtubeDynamicEmoteSrc: youtubeContainer.querySelector('img[alt=":new-emote-added-later:"]')?.getAttribute('src'),
         youtubeDynamicOverrideSrc: youtubeContainer.querySelector('img[alt=":face-blue-smiling:"]')?.getAttribute('src'),
@@ -141,15 +145,23 @@ const { startStaticServer } = require('./playwright-static-server.cjs');
     assert.equal(results.plainText, 'hello & <world>  ');
     assert.equal(results.zeroWidth, true);
     assert.equal(results.unchanged, '<b>ordinary text</b>');
-    assert.equal(results.youtubeEmoteCount, 3,
-      'Only shortcuts in the active broadcast picker map should render as current YouTube emotes');
+    assert.equal(results.youtubeEmoteCount, 5,
+      'Dynamic picker shortcuts and the two supported picker-omitted native shortcuts must render');
     assert.deepEqual(results.youtubeEmoteAlts, [
+      ':face-red-droopy-eyes:',
       ':face-blue-smiling:',
       ':new-emote-added-later:',
-      ':gstatic-emote:'
+      ':gstatic-emote:',
+      ':elbowbump:'
     ]);
-    assert.equal(results.youtubeRemovedLegacyStillText, true,
-      'A shortcut removed from the current picker must not remain active through the legacy fallback');
+    assert.deepEqual(results.youtubeLegacyFallbacks.map(entry => entry.shortcode), [
+      ':face-red-droopy-eyes:',
+      ':elbowbump:'
+    ]);
+    for (const entry of results.youtubeLegacyFallbacks) {
+      assert.match(entry.src, /^https:\/\/yt3\.ggpht\.com\//,
+        `Expected a YouTube-native image for ${entry.shortcode}`);
+    }
     assert.equal(results.youtubeFallbackEmoteCount, 1,
       'The bundled lookup must remain available when no active video ID can be resolved');
     assert.match(results.youtubeDynamicEmoteSrc || '', /fixture-dynamic-emote/);
