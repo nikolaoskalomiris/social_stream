@@ -117,6 +117,7 @@ async function waitForServer(url, child, getOutput) {
   const origin = `http://127.0.0.1:${port}`;
   const mockFetchPath = path.join(home, 'mock-twitch-fetch.cjs');
   const googleCallsPath = path.join(home, 'mock-google-calls.json');
+  const youtubeEmoteCallsPath = path.join(home, 'mock-youtube-emote-calls.json');
   fs.writeFileSync(mockFetchPath, `
 'use strict';
 const fs = require('node:fs');
