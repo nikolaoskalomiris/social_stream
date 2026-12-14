@@ -301,16 +301,18 @@ function guardPluginRuntimeControls(plugin) {
 
   if (typeof plugin.signOut === 'function') {
     const signOut = plugin.signOut.bind(plugin);
-    plugin.signOut = () => {
-      const result = signOut();
-      localChatRelay.publish({
-        type: 'sor-control',
-        action: 'provider-signout',
-        platform: plugin.id,
-        senderId: providerRuntimeOwnerId,
-        id: `provider-signout-${plugin.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-        timestamp: Date.now()
-      });
+    plugin.signOut = (options = {}) => {
+      const result = signOut(options);
+      if (!options.localOnly) {
+        localChatRelay.publish({
+          type: 'sor-control',
+          action: 'provider-signout',
+          platform: plugin.id,
+          senderId: providerRuntimeOwnerId,
+          id: `provider-signout-${plugin.id}-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          timestamp: Date.now()
+        });
+      }
       return result;
     };
   }
@@ -2138,6 +2140,14 @@ async function refreshLocalProviderAuth() {
   if (twitchPlugin && typeof twitchPlugin.restoreLocalAuth === 'function') {
     await twitchPlugin.restoreLocalAuth();
   }
+  // An expired credential may have left a connector in an error/waiting state.
+  // A fresh local OAuth session should make it eligible for the normal session
+  // auto-connect path again, without disturbing an active connection.
+  plugins.forEach(plugin => {
+    if (!['idle', 'connected', 'connecting'].includes(plugin.state)) {
+      plugin.setState('idle');
+    }
+  });
   if (providerRuntimeOwned && messenger.getSessionId()) {
     notifyPluginsOfSession(messenger.getSessionId());
   }
