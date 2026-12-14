@@ -276,7 +276,9 @@ async function reservePort() {
       let mirroredAutoListenerStarts = 0;
       let mirroredAutoWaitCount = 0;
       mirroredAutoChat.isLiveChatIdActive = async chatId => {
-        assert.equal(chatId, 'fixture-stale-auto-chat');
+        if (chatId !== 'fixture-stale-auto-chat') {
+          throw new Error(`Unexpected stale auto chat ID: ${chatId}`);
+        }
         mirroredAutoValidationCalls += 1;
         return false;
       };
