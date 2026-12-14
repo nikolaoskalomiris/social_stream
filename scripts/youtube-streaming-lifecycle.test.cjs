@@ -454,6 +454,7 @@ test('YouTube Streaming API probes REST before recovering a liveChatNotFound 404
 
   const plugin = new context.TestPlugin({ messenger: { getSessionId: () => 'fixture' } });
   plugin.state = 'connected';
+  plugin.nextPageToken = 'stale-stream-page-token';
   plugin.startListening();
 
   handlers.get('error')({
@@ -470,6 +471,8 @@ test('YouTube Streaming API probes REST before recovering a liveChatNotFound 404
   assert.equal(plugin.streamingFallbackToPolling, true,
     'An active REST chat must fall back from streamList to regular polling');
   assert.equal(pollingCalls, 1);
+  assert.equal(plugin.nextPageToken, null,
+    'REST fallback must discard a continuation token from the failed stream reader');
   assert.equal(recoveryCalls, 0,
     'A stream-only 404 must not clear an active broadcast chat ID');
   assert.equal(subscriberStops, 0,
