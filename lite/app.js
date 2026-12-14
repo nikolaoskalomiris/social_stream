@@ -226,6 +226,7 @@ const providerRuntimeOwnerId = `sor-${Date.now()}-${Math.random().toString(36).s
 let providerRuntimeOwned = false;
 let providerRuntimeLeaseTimer = null;
 let providerRuntimeClaiming = false;
+let applyingRemoteProviderStatus = false;
 const processedCreatorSendIds = new Set();
 const pendingCreatorSendIds = new Set();
 let creatorSendCounter = 0;
@@ -294,6 +295,7 @@ function requestProviderRuntimeStateSnapshot() {
 }
 
 function handleProviderStatusChange({ kind = 'debug', plugin, state, meta }) {
+  if (applyingRemoteProviderStatus) return;
   addActivity({
     kind,
     plugin,
@@ -2100,11 +2102,16 @@ function handleRelayControl(payload) {
     const expectedOwnerId = getProviderRuntimeLease()?.ownerId || '';
     if (payload.senderId !== expectedOwnerId || providerRuntimeOwned) return;
     const plugin = pluginMap.get(payload.platform);
-    applyProviderRuntimeStatus(plugin, payload, {
-      expectedSenderId: expectedOwnerId,
-      isOwner: providerRuntimeOwned,
-      isActivityPopoutView
-    });
+    applyingRemoteProviderStatus = true;
+    try {
+      applyProviderRuntimeStatus(plugin, payload, {
+        expectedSenderId: expectedOwnerId,
+        isOwner: providerRuntimeOwned,
+        isActivityPopoutView
+      });
+    } finally {
+      applyingRemoteProviderStatus = false;
+    }
     return;
   }
   if (payload.action === 'activity-log') {
